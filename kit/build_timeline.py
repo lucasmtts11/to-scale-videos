@@ -7,7 +7,7 @@ D = os.environ.get("EP", os.getcwd())
 segs = json.load(open(f"{D}/roteiro.json"))
 GAP = 0.6          # respiro entre trechos
 SPEED = 1.0        # acelera um pouco a fala
-EXTRA = {'tira': 1.3, 'domino': 3.4, 'cta': 1.6}
+EXTRA = {'peso': 0.9, 'tira': 0.8, 'colapso': 1.8, 'virada': 0.6, 'cta': 1.6}  # ajustar por episódio
 LEAD = 0.25         # silêncio no começo
 model = WhisperModel("small", device="cpu", compute_type="int8", download_root=os.path.join(os.path.expanduser("~"), ".modelos", "whisper"))
 
@@ -37,6 +37,40 @@ for s in segs:
     sw = s["text"].replace("|", " ").split()
     if len(hw) == len(sw):
         times = [(w.start, w.end) for w in hw]
+    elif hw:
+        # alinhamento por conteúdo (difflib): números do whisper viram extenso; palavras sem par são interpoladas
+        import difflib
+        from num2words import num2words
+        ht = []
+        for w in hw:
+            raw = w.word.strip().lower().replace(".", "").replace(",", "")
+            toks = []
+            for x in raw.split():
+                x2 = re.sub(r"[^a-zà-ú0-9]", "", x)
+                if x2.isdigit():
+                    try: toks += [norm(y) for y in num2words(int(x2), lang="pt").replace("-", " ").split()]
+                    except Exception: toks.append(x2)
+                elif x2: toks.append(x2)
+            toks = toks or [norm(raw)]
+            for k, tk in enumerate(toks):
+                d = (w.end - w.start) / len(toks); ht.append((tk, w.start + k * d, w.start + (k + 1) * d))
+        SYN = {"pra": "para", "lajes": "lages"}
+        a_ = [SYN.get(norm(x), norm(x)) for x in sw]; b_ = [h[0] for h in ht]
+        sm = difflib.SequenceMatcher(None, a_, b_, autojunk=False)
+        tm = [None] * len(sw)
+        for blk in sm.get_matching_blocks():
+            for k in range(blk.size): tm[blk.a + k] = (ht[blk.b + k][1], ht[blk.b + k][2])
+        for op, i1, i2, j1, j2 in sm.get_opcodes():
+            if op == "replace" and i2 > i1 and j2 > j1:
+                st0, en0 = ht[j1][1], ht[j2 - 1][2]
+                for k in range(i1, i2): tm[k] = (st0 + (en0 - st0) * (k - i1) / (i2 - i1), st0 + (en0 - st0) * (k - i1 + 1) / (i2 - i1))
+        for k in range(len(tm)):
+            if tm[k] is None:
+                prv = next((tm[j][1] for j in range(k - 1, -1, -1) if tm[j]), hw[0].start)
+                nxt = next((tm[j][0] for j in range(k + 1, len(tm)) if tm[j]), hw[-1].end)
+                tm[k] = (prv, max(prv + 0.05, nxt))
+        times = tm
+        print("  alinhado por conteúdo:", sum(1 for b in sm.get_matching_blocks() for _ in range(b.size)), "de", len(sw))
     else:
         # distribui proporcionalmente ao tamanho das palavras, ancorado no início/fim da fala detectada
         st = hw[0].start if hw else 0.0; en = hw[-1].end if hw else dur

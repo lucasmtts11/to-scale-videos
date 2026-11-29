@@ -1,6 +1,6 @@
 # Processo de produção — @to.scale8 (formato "E se...?" em low-poly: comida exagerada, absurdo geral e engenharia de vez em quando)
 
-Referências prontas: `exemplo-ep07/` (absurdo: casa de chocolate que derrete com deformação de vértices, relógio + termômetro), `exemplo-ep03/` (engenharia, casa), `exemplo-ep04/` (comida: mesa, pilha de
+Referências prontas: `exemplo-ep08/` (engenharia: prédio de 5 andares em corte, parede em blocos que quebra, laje que afunda, setas de carga, colapso andar por andar), `exemplo-ep07/` (absurdo: casa de chocolate que derrete com deformação de vértices, relógio + termômetro), `exemplo-ep03/` (engenharia, casa), `exemplo-ep04/` (comida: mesa, pilha de
 picanha instanciada, barriga que incha, raio-x do estômago, convidados, etapas 1 hora/1 dia/1 semana) e
 `exemplo-ep05/` (absurdo: multidão instanciada de ~3 mil bonecos + "tapete" texturizado para tomadas aéreas,
 segunda cena com planeta low-poly, contagem 3-2-1, pulo em câmera lenta, sismógrafo e engarrafamento no HUD).
@@ -133,3 +133,19 @@ checklist do fim dele antes de publicar. Leia o `pilar.html` inteiro antes de es
   (afunda, espalha na base, entorta, desaba) e `computeVertexNormals()`; ver `exemplo-ep07/cena.html`. Leve o
   bastante para renderizar a ~1,3 quadro/s.
 - `grade.py` (exemplo-ep07): monta a grade de prévias de uma pasta (`python3 grade.py p3 8`).
+
+## Lições do ep08 (29/11, tirar uma parede do apartamento)
+- LEGENDA ATRASADA ~2 s: quando o whisper conta palavras diferente do roteiro ("toda a parede", "16 .280", "Se" sem o
+  "E"), o build_timeline.py antigo distribuía os tempos proporcionalmente no trecho inteiro e a legenda/HUD ficavam
+  até 2 s atrasados (trecho "peso"). Corrigido no build_timeline.py do kit: alinha por conteúdo (difflib + números
+  do whisper em extenso com num2words) e só interpola as palavras sem par. O log mostra "alinhado por conteúdo: N de M".
+- Sigla lida errado: "NBR" saiu "Ambror". Escrever por extenso ("a norma brasileira dezesseis mil...") e deixar a
+  sigla só na tela (cartão de dado).
+- TTS com voz de referência: ~2 min por trecho nesta rodada (9 trechos ≈ 18 min); `tts97.py` (cópia com
+  `sim >= 0.97`) para regenerar trechos com palavra errada.
+- Interior em corte (prédio "casa de boneca"): embaixo da laje fica escuro. Usar AmbientLight (~0,55) + uma
+  PointLight por andar filmado (ver exemplo-ep08/cena.html).
+- Câmera do outro lado de uma parede esconde o mascote (só aparecia a marreta atravessando a parede): conferir se a
+  linha câmera→boneco passa por um vão. Ferramenta na mão (marreta) precisa encostar na face da parede no golpe:
+  posicionar o boneco pelo alcance (braço 0,66 m + cabo).
+- mix.py: não usar `L` como variável de laço (é o canal esquerdo; quebra o `add`).

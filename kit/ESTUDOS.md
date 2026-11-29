@@ -67,6 +67,10 @@ narração "sem pausa nenhuma" das referências).
   medidor fixo (termômetro com a marca do ponto crítico "34° DERRETE") fazem o papel de contador; quem chega no meio
   entende em que ponto da história está (ep07, adaptação do HUD fixo da @vidadabia).
 
+- Engenharia: mostrar o que é invisível. Setas (chevrons) que ANDAM pelo caminho da carga (laje → parede → chão) e
+  mudam de caminho quando a peça sai; o contador de peso fica no HUD e o equivalente absurdo vira imagem (~35 carros
+  empilhados em cima da parede). Prédio em corte frontal ("casa de boneca") deixa ver todos os andares de uma vez (ep08).
+
 ## 7. Medição (ainda não implantado, depende do Lucas)
 - Critério para escolher formato e tema: vezes a média do próprio canal, nunca views brutas (Celtic + Virlo).
 - Fechamento semanal (findings.md): para cada vídeo, base, desempenho contra a média e uma mudança; vira regra

@@ -1,0 +1,11 @@
+[
+ {"id": "hook", "text": "E se você tirasse uma parede do seu apartamento? | Só uma, pra juntar a sala com a cozinha. | Mas na terceira marretada, o teto começa a rachar."},
+ {"id": "tipos", "text": "Calma, nem toda parede segura o prédio. | Em muitos prédios, quem segura tudo são os pilares e as vigas. | Ali, a parede só fecha o espaço."},
+ {"id": "estrutural", "text": "Só que em outros, a própria parede é a estrutura. | Isso se chama alvenaria estrutural, e é muito comum em conjuntos populares."},
+ {"id": "peso", "text": "E quanto peso essa parede segura? | Você mora no primeiro andar de um prédio de cinco. | Em cima, tem quatro lajes, quatro paredes e o telhado. | Isso dá umas cinquenta toneladas. | O peso de uns trinta e cinco carros."},
+ {"id": "tira", "text": "Agora, você tira a parede. | Só que esse peso não some. | Ele vai procurar outro caminho."},
+ {"id": "tempo", "text": "Nos primeiros minutos, as paredes do lado seguram tudo sozinhas. | Em algumas horas, a laje de cima afunda no meio. | E a porta do vizinho não fecha mais. | No dia seguinte, aparecem rachaduras em todos os andares."},
+ {"id": "colapso", "text": "E se ninguém fizer nada? | Uma parede sobrecarregada acaba esmagando. | Aí começa o efeito dominó. | Andar por andar, o prédio inteiro vem abaixo."},
+ {"id": "virada", "text": "E a parte mais absurda? | Dá pra tirar uma parede estrutural, sim. | Mas só com um engenheiro calculando uma viga no lugar. | E a norma brasileira dezesseis mil duzentos e oitenta manda o síndico aprovar antes da primeira marretada."},
+ {"id": "cta", "text": "Sério, por favor, não quebre nenhuma parede sem um engenheiro. | Qual a próxima experiência? | Comenta aqui embaixo."}
+]
