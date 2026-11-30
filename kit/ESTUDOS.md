@@ -71,6 +71,9 @@ narração "sem pausa nenhuma" das referências).
   mudam de caminho quando a peça sai; o contador de peso fica no HUD e o equivalente absurdo vira imagem (~35 carros
   empilhados em cima da parede). Prédio em corte frontal ("casa de boneca") deixa ver todos os andares de uma vez (ep08).
 
+- Linha do tempo do corpo (comida): régua fixa embaixo com os 3-4 marcos do episódio (15 MIN → 1 HORA → 2 DIAS → 2 SEMANAS),
+  o marco atual aceso em amarelo; é o "contador" desses episódios e mostra a quem chega no meio em que ponto a história está (ep09).
+
 ## 7. Medição (ainda não implantado, depende do Lucas)
 - Critério para escolher formato e tema: vezes a média do próprio canal, nunca views brutas (Celtic + Virlo).
 - Fechamento semanal (findings.md): para cada vídeo, base, desempenho contra a média e uma mudança; vira regra

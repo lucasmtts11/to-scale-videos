@@ -149,3 +149,17 @@ checklist do fim dele antes de publicar. Leia o `pilar.html` inteiro antes de es
   linha câmera→boneco passa por um vão. Ferramenta na mão (marreta) precisa encostar na face da parede no golpe:
   posicionar o boneco pelo alcance (braço 0,66 m + cabo).
 - mix.py: não usar `L` como variável de laço (é o canal esquerdo; quebra o `add`).
+
+## Lições do ep09 (30/11, 40 hambúrgueres)
+- ORDEM QUE ECONOMIZOU TEMPO: pip em segundo plano no 1º minuto → roteiro.json → script `run_tts.sh` que espera o pip
+  terminar ("Successfully installed" no pip.log) e já dispara o TTS trecho por trecho. A cena é escrita enquanto o TTS roda
+  (sem Chrome) e as prévias só depois. Vídeo pronto para render ~1h20 depois do início.
+- "vem o enjoo" saiu "venho em jus" (0,73): em vez de insistir, trocar a frase ("bate um enjoo forte") e regenerar só o
+  trecho com tts97.py.
+- Quadro vertical tem campo de visão HORIZONTAL estreito (~30°): câmera a menos de ~3 m do mascote em pé mostra só pernas
+  ou só barriga. Para pegar o corpo inteiro, 3,5 m ou mais; para os pés, câmera lateral a ~4 m.
+- Objeto branco em cima de mesa clara some (sal na mesa bege): dar contraste (tampo de madeira escura).
+- Objeto pequeno embaixo do mascote (balança de banheiro) fica escondido pelos sapatos: maior e de cor forte.
+- Novidades no `exemplo-ep09/cena.html`: `organLabel()` (rótulo com linha que acende só quando o órgão é citado),
+  `timeline()` (régua fixa embaixo com os marcos 15 MIN → 1 HORA → 2 DIAS → 2 SEMANAS), `card()` (cartão de dado com
+  fonte) e CTA com 3 opções na tela.
