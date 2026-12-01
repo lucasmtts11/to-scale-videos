@@ -1,0 +1,566 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<style>html,body{margin:0;background:#000}canvas{display:block}#gl{position:absolute;left:-9999px}</style>
+</head><body>
+<canvas id="out" width="1080" height="1920"></canvas>
+<script src="timeline.js"></script>
+<script type="module">
+import * as THREE from "./node_modules/three/build/three.module.js";
+const W = 1080, H = 1920;
+const TL = window.TL;
+const DURATION = TL.total;
+
+// ================= utilitários =================
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const lerp = (a, b, k) => a + (b - a) * k;
+const prog = (t, a, b) => clamp((t - a) / (b - a));
+const easeOut = x => 1 - Math.pow(1 - clamp(x), 3);
+const easeIn = x => Math.pow(clamp(x), 2.2);
+const easeInOut = x => { x = clamp(x); return x < .5 ? 4*x*x*x : 1 - Math.pow(-2*x + 2, 3) / 2; };
+function spring(t, f = 1.6, z = 0.6) { if (t <= 0) return 0; const w = 2*Math.PI*f, wd = w*Math.sqrt(1-z*z); return 1 - Math.exp(-z*w*t)*(Math.cos(wd*t) + (z*w/wd)*Math.sin(wd*t)); }
+const hash = n => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+function wordTime(seg, w, nth = 0) {
+  const list = TL.words.filter(x => x.seg === seg && x.w.toLowerCase().replace(/[^a-zà-ú0-9]/g, "").startsWith(w));
+  return list.length ? list[Math.min(nth, list.length - 1)].s : null;
+}
+const fmt = n => Math.round(n).toLocaleString("pt-BR");
+
+// ================= renderer / cena =================
+const glCanvas = document.createElement("canvas"); glCanvas.id = "gl"; document.body.appendChild(glCanvas);
+const renderer = new THREE.WebGLRenderer({ canvas: glCanvas, antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1); renderer.setSize(W, H, false);
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
+const scene = new THREE.Scene();
+const SKY = new THREE.Color(0x8FC8EA), NIGHT = new THREE.Color(0x14203A);
+scene.background = SKY.clone(); scene.fog = new THREE.Fog(0x8FC8EA, 90, 260);
+const camera = new THREE.PerspectiveCamera(50, W / H, 0.05, 500);
+const hemi = new THREE.HemisphereLight(0xFFF4E0, 0x5A6A50, 1.35); scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xFFE6C0, 2.4);
+sun.position.set(18, 40, 22); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -30, right: 30, top: 30, bottom: -30, near: 1, far: 120 }); sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.04;
+scene.add(sun); scene.add(sun.target);
+const M = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.85, flatShading: true, ...extra });
+const box = (w, h, d, mat) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.castShadow = m.receiveShadow = true; return m; };
+const cyl = (rt, rb, h, seg, mat) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg), mat); m.castShadow = m.receiveShadow = true; return m; };
+function textTex(lines, w = 512, h = 256, bg = "#fff", fg = "#222", size = 70) {
+  const c = document.createElement("canvas"); c.width = w; c.height = h; const g = c.getContext("2d");
+  g.fillStyle = bg; g.fillRect(0, 0, w, h); g.fillStyle = fg; g.textAlign = "center"; g.textBaseline = "middle"; g.font = `900 ${size}px Inter, sans-serif`;
+  lines.forEach((l, i) => g.fillText(l, w / 2, h / 2 + (i - (lines.length - 1) / 2) * size * 1.1));
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+
+// ================= rua: asfalto, calçada, faixas, prédios =================
+{ const g = box(400, 0.1, 400, M(0x6E8A5A)); g.position.y = -0.06; g.castShadow = false; scene.add(g);
+  const road = box(400, 0.1, 9, M(0x3A3D44)); road.position.set(0, -0.04, 6.5); road.castShadow = false; scene.add(road);
+  const walk = box(400, 0.16, 5, M(0xC9C2B4)); walk.position.set(0, -0.0, 0); walk.castShadow = false; scene.add(walk);
+  const walk2 = box(400, 0.16, 4, M(0xC9C2B4)); walk2.position.set(0, -0.0, 13); walk2.castShadow = false; scene.add(walk2);
+  for (let x = -100; x < 100; x += 6) { const s = box(3, 0.02, 0.25, M(0xF2F2F2)); s.position.set(x, 0.02, 6.5); s.castShadow = false; scene.add(s); }
+}
+const winImg = (() => { const c = document.createElement("canvas"); c.width = 64; c.height = 64; const g = c.getContext("2d");
+  g.fillStyle = "#fff"; g.fillRect(0, 0, 64, 64); g.fillStyle = "#5C7C99"; g.fillRect(12, 14, 40, 30); g.fillStyle = "#9CC0DC"; g.fillRect(14, 16, 18, 12); return c; })();
+function building(w, h, d, color, x, z, floor = 3) {
+  const t = new THREE.CanvasTexture(winImg); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(Math.max(1, Math.round(w / 2.2)), Math.round(h / floor)); t.colorSpace = THREE.SRGBColorSpace;
+  const b = box(w, h, d, new THREE.MeshStandardMaterial({ color, map: t, roughness: 0.9 })); b.position.set(x, h / 2, z); scene.add(b);
+  const roof = box(w + 0.3, 0.4, d + 0.3, M(0x8A8F96)); roof.position.set(x, h + 0.2, z); scene.add(roof); return b;
+}
+// prédio de 17 andares (51 m) ao lado da torre
+const TALL = building(7, 51, 7, 0xE8D9C0, 8.5, -4.5);
+const FLOOR_LINES = []; for (let i = 1; i <= 17; i++) FLOOR_LINES.push(i * 3);
+building(6, 9, 6, 0xF0B48A, -6, -4);
+building(5, 15, 6, 0xA7C6A0, -13, -5);
+building(8, 24, 8, 0xD7A8A0, -23, -7);
+building(6, 6, 6, 0xF3E3A0, 17, -4);
+building(9, 30, 8, 0xB7C2D6, 25, -8);
+building(7, 12, 7, 0xE2C2E0, 34, -6);
+for (let i = 0; i < 9; i++) building(8, 6 + hash(i) * 30, 8, [0xE5D3B3, 0xC9D7E3, 0xE8B9A0, 0xBFD8B0][i % 4], (i < 4 ? -110 : 10) + i * 11, 21);
+for (let i = 0; i < 10; i++) building(10, 20 + hash(i + 20) * 60, 10, [0xC9D7E3, 0xE5D3B3, 0xD6C7E8][i % 3], -60 + i * 14, -40);
+// árvores
+for (let i = 0; i < 10; i++) { const x = -30 + i * 7 + (i > 4 ? 6 : 0); if (Math.abs(x) < 3) continue; const tr = cyl(0.12, 0.16, 1.6, 6, M(0x7A5236)); tr.position.set(x, 0.8, 1.8); scene.add(tr); const c = new THREE.Mesh(new THREE.IcosahedronGeometry(1.0, 0), M(0x4E9A4A)); c.castShadow = true; c.position.set(x, 2.3, 1.8); scene.add(c); }
+// carros parados
+for (const [x, col] of [[-12, 0xD9452F], [14, 0x2F7DD9], [26, 0xF2C230]]) { const c = new THREE.Group(); const b = box(4, 0.9, 1.8, M(col)); b.position.y = 0.7; c.add(b); const tp = box(2.2, 0.7, 1.6, M(col)); tp.position.set(-0.2, 1.45, 0); c.add(tp); const wi = box(2.25, 0.45, 1.65, M(0x9CC0DC)); wi.position.set(-0.2, 1.5, 0); c.add(wi); for (const [a, b2] of [[-1.3, -0.9], [1.3, -0.9], [-1.3, 0.9], [1.3, 0.9]]) { const w = cyl(0.35, 0.35, 0.25, 10, M(0x222222)); w.rotation.x = Math.PI / 2; w.position.set(a, 0.35, b2); c.add(w); } c.position.set(x, 0, 4.4); scene.add(c); }
+
+// ================= nota de R$ 2 (genérica, low-poly) =================
+const NOTE_W = 0.121, NOTE_D = 0.065;
+const noteTex = (() => { const c = document.createElement("canvas"); c.width = 242; c.height = 130; const g = c.getContext("2d");
+  const gr = g.createLinearGradient(0, 0, 242, 130); gr.addColorStop(0, "#5E86B8"); gr.addColorStop(1, "#3E6496"); g.fillStyle = gr; g.fillRect(0, 0, 242, 130);
+  g.strokeStyle = "rgba(255,255,255,.5)"; g.lineWidth = 4; g.strokeRect(6, 6, 230, 118);
+  g.fillStyle = "#E8F0FA"; g.font = "900 78px Inter, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("2", 190, 62);
+  g.font = "800 22px Inter, sans-serif"; g.fillText("REAIS", 70, 98); g.beginPath(); g.fillStyle = "rgba(255,255,255,.35)"; g.arc(70, 52, 30, 0, Math.PI * 2); g.fill();
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })();
+const noteMat = new THREE.MeshStandardMaterial({ map: noteTex, side: THREE.DoubleSide, roughness: 0.8 });
+// lateral da pilha: linhas finas de papel
+const sideTex = (() => { const c = document.createElement("canvas"); c.width = 16; c.height = 64; const g = c.getContext("2d");
+  for (let y = 0; y < 64; y++) { const v = 150 + ((y * 37) % 5) * 14; g.fillStyle = y % 2 ? `rgb(${v * 0.55},${v * 0.72},${v})` : "#DCE6F2"; g.fillRect(0, y, 16, 1); }
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; return t; })();
+
+// ================= torre de notas (geometria deformável) =================
+const towerGeo = new THREE.BoxGeometry(NOTE_W, 1, NOTE_D, 1, 120, 1); towerGeo.translate(0, 0.5, 0);
+const TB = towerGeo.attributes.position.array.slice();
+const tower = new THREE.Mesh(towerGeo, [M(0x4E78AC, { map: sideTex, flatShading: false }), M(0x4E78AC, { map: sideTex, flatShading: false }), new THREE.MeshStandardMaterial({ map: noteTex, roughness: 0.8 }), M(0x3E6496), M(0x4E78AC, { map: sideTex, flatShading: false }), M(0x4E78AC, { map: sideTex, flatShading: false })]);
+tower.castShadow = true; tower.frustumCulled = false; scene.add(tower);
+const TX = 0, TZ = 0.2;
+let towerH = 1, towerBend = 0, towerTilt = 0, towerKeep = 1;
+function towerPoint(f) { // ponto do eixo na fração f da altura (mundo)
+  const y = f * towerH, x = towerBend * f * f * towerH; const c = Math.cos(-towerTilt), s = Math.sin(-towerTilt);
+  return new THREE.Vector3(TX + x * c - y * s, x * s + y * c, TZ);
+}
+function setTower(h, bend = 0, tilt = 0, keep = 1) {
+  towerH = Math.max(0.002, h); towerBend = bend; towerTilt = tilt; towerKeep = keep;
+  const p = towerGeo.attributes.position.array;
+  for (let i = 0; i < p.length; i += 3) { const f = Math.min(TB[i + 1], keep); p[i + 1] = f * towerH; p[i] = TB[i] + bend * f * f * towerH; p[i + 2] = TB[i + 2]; }
+  towerGeo.attributes.position.needsUpdate = true; towerGeo.computeVertexNormals(); towerGeo.computeBoundingSphere();
+  tower.position.set(TX, 0, TZ); tower.rotation.set(0, 0, -tilt);
+  for (const m of tower.material) if (m.map === sideTex) { }
+  sideTex.repeat.set(1, Math.max(1, towerH * keep / 0.02));
+}
+
+// ================= notas soltas (instanciadas) =================
+const NN = 900;
+const notes = new THREE.InstancedMesh(new THREE.PlaneGeometry(NOTE_W, NOTE_D), noteMat, NN); notes.frustumCulled = false; notes.castShadow = true; scene.add(notes);
+const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _v = new THREE.Vector3(), _s = new THREE.Vector3(), _e = new THREE.Euler();
+function noteAt(i, x, y, z, rx, ry, rz, sc = 1) { _e.set(rx, ry, rz); _q.setFromEuler(_e); _v.set(x, y, z); _s.set(sc, sc, sc); _m.compose(_v, _q, _s); notes.setMatrixAt(i, _m); }
+function hideNotes(from = 0) { _m.makeScale(0, 0, 0); for (let i = from; i < NN; i++) notes.setMatrixAt(i, _m); }
+// queda com "folha": deriva com o vento, cai a vs, balança
+function flutter(i, p0, u, wind, vs, sc) {
+  if (u < 0) return false;
+  const y = p0.y - vs * u + 0.25 * Math.sin(u * 3 + i);
+  if (y <= 0.03) { const ul = (p0.y - 0.03) / vs; noteAt(i, p0.x + wind * ul + 0.6 * Math.sin(ul * 2 + i), 0.1 + 0.0005 * (i % 40), p0.z + (hash(i + 2) - .5) * 2 * ul + 0.6 * Math.cos(ul * 1.7 + i), -Math.PI / 2, 0, hash(i) * 6, sc); return true; }
+  noteAt(i, p0.x + wind * u + 0.6 * Math.sin(u * 2 + i), y, p0.z + (hash(i + 2) - .5) * 2 * u + 0.6 * Math.cos(u * 1.7 + i), u * (3 + hash(i) * 4), u * 2 + i, u * (2 + hash(i + 1) * 3), sc); return true;
+}
+
+// ================= maços (cubo de 500 mil notas na balança) =================
+const bundleTex = (() => { const c = document.createElement("canvas"); c.width = 64; c.height = 64; const g = c.getContext("2d");
+  for (let y = 0; y < 64; y += 2) { g.fillStyle = "#4E78AC"; g.fillRect(0, y, 64, 1); g.fillStyle = "#B8CCE4"; g.fillRect(0, y + 1, 64, 1); }
+  g.fillStyle = "#F4EFE0"; g.fillRect(26, 0, 12, 64);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })();
+// 6 x 11 colunas x 8 camadas de 10 maços (10 cm) = 5.280 maços de 100 notas ≈ 528 mil notas (ilustração)
+const NBR = 6 * 11 * 8;
+const bricks = new THREE.InstancedMesh(new THREE.BoxGeometry(NOTE_W * 0.98, 0.1 * 0.98, NOTE_D * 0.98), new THREE.MeshStandardMaterial({ map: bundleTex, roughness: 0.8 }), NBR);
+bricks.castShadow = true; bricks.frustumCulled = false; scene.add(bricks);
+function drawBricks(t0, t, base, on = true) {
+  let i = 0;
+  for (let l = 0; l < 8; l++) for (let a = 0; a < 6; a++) for (let b = 0; b < 11; b++, i++) {
+    if (!on) { _m.makeScale(0, 0, 0); bricks.setMatrixAt(i, _m); continue; }
+    const d = l * 0.09 + (a + b) * 0.004, k = t0 == null ? 1 : spring(t - t0 - d, 1.8, 0.55);
+    if (t0 != null && t - t0 - d <= 0) { _m.makeScale(0, 0, 0); bricks.setMatrixAt(i, _m); continue; }
+    _v.set(base.x + (a - 2.5) * NOTE_W, base.y + 0.05 + l * 0.1 + 1.6 * (1 - k), base.z + (b - 5) * NOTE_D); _q.identity(); _s.set(1, 1, 1); _m.compose(_v, _q, _s); bricks.setMatrixAt(i, _m);
+  }
+  bricks.instanceMatrix.needsUpdate = true;
+}
+// balança de plataforma
+const scaleP = new THREE.Group(); scene.add(scaleP); scaleP.visible = false;
+const scaleDisp = { tex: null, mesh: null, val: "" };
+{ const pl = box(1.2, 0.12, 1.2, M(0x9AA0A8, { metalness: 0.4, roughness: 0.5 })); pl.position.y = 0.06; scaleP.add(pl);
+  const post = box(0.08, 1.2, 0.08, M(0x555B66)); post.position.set(0.75, 0.6, -0.5); scaleP.add(post);
+  const head = box(0.6, 0.36, 0.14, M(0x333A44)); head.position.set(0.75, 1.3, -0.5); scaleP.add(head);
+  const c = document.createElement("canvas"); c.width = 256; c.height = 128; scaleDisp.cv = c; const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; scaleDisp.tex = t;
+  const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.52, 0.26), new THREE.MeshBasicMaterial({ map: t })); scr.position.set(0.75, 1.3, -0.428); scaleP.add(scr); }
+function setDisp(txt) { if (scaleDisp.val === txt) return; scaleDisp.val = txt; const g = scaleDisp.cv.getContext("2d"); g.fillStyle = "#0E2A1A"; g.fillRect(0, 0, 256, 128); g.fillStyle = "#6CFF8A"; g.font = "900 64px Inter, monospace"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(txt, 128, 68); scaleDisp.tex.needsUpdate = true; }
+scaleP.position.set(-2.2, 0.08, 0.3);
+
+// mesa de contar
+const desk = new THREE.Group(); scene.add(desk); desk.visible = false;
+{ const top = box(1.4, 0.06, 0.8, M(0x7A5236)); top.position.y = 0.9; desk.add(top);
+  for (const [x, z] of [[-0.62, -0.32], [0.62, -0.32], [-0.62, 0.32], [0.62, 0.32]]) { const l = box(0.06, 0.87, 0.06, M(0x5A3A26)); l.position.set(x, 0.45, z); desk.add(l); }
+  const lamp = cyl(0.02, 0.02, 0.5, 6, M(0x333333)); lamp.position.set(-0.5, 1.18, -0.25); desk.add(lamp); const sh = cyl(0.06, 0.16, 0.14, 10, M(0xFFD21F)); sh.position.set(-0.45, 1.42, -0.2); desk.add(sh); }
+desk.position.set(-2.2, 0.08, 1.6);
+const deskPile = new THREE.Group(); desk.add(deskPile);
+{ const a = box(NOTE_W, 0.12, NOTE_D, M(0x4E78AC, { map: bundleTex })); a.position.set(0.35, 0.99, 0); deskPile.add(a); const b = box(NOTE_W, 0.05, NOTE_D, M(0x4E78AC, { map: bundleTex })); b.position.set(-0.15, 0.955, 0.1); deskPile.add(b); }
+
+// ================= boneco (capacete + colete + bigode) =================
+const SKIN = 0xE3B08C;
+function person() {
+  const g = new THREE.Group(), P = {};
+  const body = new THREE.Group(); g.add(body); P.body = body;
+  for (const sx of [-1, 1]) { const leg = box(0.17, 0.86, 0.2, M(0x2F3A56)); leg.position.set(sx * 0.11, 0.43, 0); g.add(leg); const sh = box(0.19, 0.1, 0.28, M(0x3B2A20)); sh.position.set(sx * 0.11, 0.05, 0.04); g.add(sh); }
+  const torso = box(0.5, 0.66, 0.28, M(0x3D7CC9)); torso.position.y = 1.19; body.add(torso);
+  const vest = box(0.52, 0.5, 0.3, M(0xFF8A1E)); vest.position.y = 1.2; body.add(vest);
+  const stripe = box(0.53, 0.05, 0.31, M(0xF4F4F4)); stripe.position.y = 1.12; body.add(stripe);
+  for (const sx of [-1, 1]) {
+    const piv = new THREE.Group(); piv.position.set(sx * 0.32, 1.47, 0);
+    const arm = box(0.13, 0.62, 0.15, M(0x3D7CC9)); arm.position.y = -0.31; piv.add(arm);
+    const hand = box(0.12, 0.12, 0.13, M(SKIN)); hand.position.y = -0.66; piv.add(hand);
+    g.add(piv); P[sx < 0 ? "armL" : "armR"] = piv;
+  }
+  const head = new THREE.Group(); head.position.y = 1.68; g.add(head); P.head = head;
+  const hd = new THREE.Mesh(new THREE.SphereGeometry(0.155, 14, 10), M(SKIN)); hd.scale.set(1, 1.15, 1); hd.castShadow = true; head.add(hd);
+  for (const sx of [-1, 1]) { const e = box(0.035, 0.04, 0.02, M(0x111111)); e.position.set(sx * 0.055, 0.03, 0.15); head.add(e); P[sx < 0 ? "eyeL" : "eyeR"] = e; }
+  const mouth = box(0.07, 0.02, 0.02, M(0x7A2E2E)); mouth.position.set(0, -0.06, 0.15); head.add(mouth); P.mouth = mouth;
+  const mus = box(0.14, 0.03, 0.03, M(0x3A2618)); mus.position.set(0, -0.025, 0.155); head.add(mus);
+  const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.175, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), M(0xFFD21F)); helmet.position.y = 0.05; helmet.castShadow = true; head.add(helmet);
+  const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.21, 0.025, 16), M(0xFFD21F)); brim.position.set(0, 0.05, 0.03); head.add(brim);
+  // maço de notas na mão direita
+  const bun = box(NOTE_W * 1.3, 0.05, NOTE_D * 1.3, new THREE.MeshStandardMaterial({ map: bundleTex, roughness: 0.8 })); bun.position.set(0, -0.73, 0.05); P.armR.add(bun); P.bun = bun;
+  g.userData.P = P; return g;
+}
+const guy = person(); scene.add(guy);
+const GX = 0.75, GZ = 0.75;
+function pose(P, o) { P.armR.rotation.set(o.rx || 0, 0, o.rz ?? 0.05); P.armL.rotation.set(o.lx || 0, 0, o.lz ?? -0.05); P.head.rotation.set(o.hx || 0, o.hy || 0, o.hz || 0); }
+
+// ================= HUD =================
+const out = document.getElementById("out"), ctx = out.getContext("2d");
+const KEY = new Set(["milhão", "reais", "notas", "dois", "dez", "metros", "balançar", "vento", "topo", "voando", "conta", "quinhentas", "mil", "décimo", "milímetro", "cinquenta", "prédio", "dezessete", "andares", "dinheiro", "largura", "nota", "pesa", "grama", "quatrocentos", "quilos", "seis", "pessoas", "contar", "segundo", "dormir", "dias", "entorta", "desaba", "chovendo", "bairro", "doido", "salário", "mínimo", "seiscentos", "vinte", "anos", "centavo", "simulação", "próxima", "experiência", "comenta"]);
+function shadowText(on) { ctx.shadowColor = on ? "rgba(0,0,0,.5)" : "transparent"; ctx.shadowBlur = on ? 14 : 0; ctx.shadowOffsetY = on ? 2 : 0; }
+const CAPS = (() => {
+  const out = []; let cur = [];
+  const flush = () => { if (cur.length) { out.push({ words: cur.map(w => w.w), s: cur[0].s, e: cur[cur.length - 1].e }); cur = []; } };
+  TL.words.forEach((w, i) => { cur.push(w); const next = TL.words[i + 1]; if (cur.length >= 3 || /[.,?!:…]$/.test(w.w) || !next || next.seg !== w.seg || next.s - w.e > 0.35) flush(); });
+  for (let i = 0; i < out.length; i++) out[i].until = i + 1 < out.length ? Math.min(out[i + 1].s, out[i].e + 0.6) : out[i].e + 0.6;
+  return out;
+})();
+function captions(t) {
+  const c = CAPS.find(c => t >= c.s - 0.05 && t < c.until); if (!c) return;
+  const pop = spring(t - c.s + 0.05, 2.4, 0.55);
+  ctx.save(); ctx.translate(W / 2, 1400); ctx.scale(0.85 + 0.15 * pop, 0.85 + 0.15 * pop);
+  ctx.font = '900 92px "Inter"'; ctx.textBaseline = "middle"; ctx.lineJoin = "round";
+  const words = c.words.map(w => w.toUpperCase()), sp = 26, ws = words.map(w => ctx.measureText(w).width);
+  let total = ws.reduce((a, b) => a + b, 0) + sp * (words.length - 1), scale = Math.min(1, 980 / total);
+  ctx.scale(scale, scale); let x = -total / 2;
+  words.forEach((w, i) => {
+    const raw = c.words[i].toLowerCase().replace(/[^a-zà-ú0-9-]/g, "");
+    ctx.lineWidth = 16; ctx.strokeStyle = "#111"; ctx.strokeText(w, x, 0);
+    ctx.fillStyle = KEY.has(raw) ? "#FFD21F" : "#FFFFFF"; ctx.fillText(w, x, 0); x += ws[i] + sp;
+  });
+  ctx.restore();
+}
+function tag(text, x, y, a, color = "#FFD21F", size = 40) {
+  if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha = clamp(a); ctx.font = `900 ${size}px "Inter"`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.lineJoin = "round";
+  const s = 0.6 + 0.4 * clamp(a); ctx.translate(x, y); ctx.scale(s, s);
+  ctx.lineWidth = Math.max(10, size / 7); ctx.strokeStyle = "#111"; ctx.strokeText(text, 0, 0); ctx.fillStyle = color; ctx.fillText(text, 0, 0); ctx.restore();
+}
+function pill(text, x, y, a, ok) {
+  if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha = clamp(a); ctx.font = '800 34px "Inter"'; const w = ctx.measureText(text).width + 110;
+  ctx.fillStyle = "rgba(255,255,255,.95)"; ctx.beginPath(); ctx.roundRect(x - w / 2, y - 34, w, 68, 34); ctx.fill();
+  ctx.fillStyle = ok ? "#1E9E52" : "#E0383E"; ctx.beginPath(); ctx.arc(x - w / 2 + 38, y, 18, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#222"; ctx.textBaseline = "middle"; ctx.fillText(text, x - w / 2 + 70, y + 1);
+  ctx.strokeStyle = "#fff"; ctx.lineWidth = 6; ctx.beginPath();
+  if (ok) { ctx.moveTo(x - w / 2 + 29, y); ctx.lineTo(x - w / 2 + 36, y + 8); ctx.lineTo(x - w / 2 + 48, y - 8); } else { ctx.moveTo(x - w / 2 + 31, y - 7); ctx.lineTo(x - w / 2 + 45, y + 7); ctx.moveTo(x - w / 2 + 45, y - 7); ctx.lineTo(x - w / 2 + 31, y + 7); }
+  ctx.stroke(); ctx.restore();
+}
+function counter(label, value, sub, a, color = "#fff") {
+  if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha = clamp(a); shadowText(true); ctx.fillStyle = "#fff";
+  ctx.font = '800 34px "Inter"'; ctx.letterSpacing = "5px"; ctx.fillText(label, 64, 330); ctx.letterSpacing = "0px";
+  ctx.font = '900 118px "Inter"'; ctx.lineJoin = "round"; ctx.lineWidth = 10; ctx.strokeStyle = "rgba(0,0,0,.55)"; ctx.strokeText(value, 58, 450); ctx.fillStyle = color; ctx.fillText(value, 58, 450);
+  ctx.fillStyle = "#fff"; ctx.font = '800 28px "Inter"'; ctx.letterSpacing = "3px"; ctx.fillText(sub, 64, 500); ctx.restore();
+}
+function card(title, value, src, a, y = 600) {
+  if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha = clamp(a); const w = 420, x = W - 64 - w + 30 * (1 - easeOut(a)), h = 190;
+  ctx.fillStyle = "rgba(255,255,255,.96)"; ctx.beginPath(); ctx.roundRect(x, y, w, h, 22); ctx.fill();
+  ctx.fillStyle = "#1E6FD9"; ctx.beginPath(); ctx.roundRect(x, y, w, 48, [22, 22, 0, 0]); ctx.fill();
+  ctx.fillStyle = "#fff"; ctx.font = '800 24px "Inter"'; ctx.letterSpacing = "3px"; ctx.fillText(title, x + 22, y + 33); ctx.letterSpacing = "0px";
+  ctx.fillStyle = "#222"; ctx.font = '900 62px "Inter"'; ctx.fillText(value, x + 22, y + 118);
+  ctx.fillStyle = "#666"; ctx.font = '700 22px "Inter"'; ctx.fillText(src, x + 22, y + 166); ctx.restore();
+}
+function stamp(text, a, color = "#E0383E") {
+  if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha = clamp(a); ctx.translate(W - 60, 290); const s = 0.7 + 0.3 * clamp(a); ctx.scale(s, s);
+  ctx.font = '900 44px "Inter"'; ctx.textAlign = "right"; ctx.textBaseline = "middle"; const w = ctx.measureText(text).width + 50;
+  ctx.fillStyle = color; ctx.beginPath(); ctx.roundRect(-w, -36, w, 72, 18); ctx.fill();
+  ctx.fillStyle = "#fff"; ctx.fillText(text, -25, 3); ctx.restore();
+}
+function bar(done, total, a, label = "") {
+  if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha = clamp(a); const x0 = 64, y0 = 540, w = 600, h = 30;
+  ctx.fillStyle = "rgba(0,0,0,.45)"; ctx.beginPath(); ctx.roundRect(x0, y0, w, h, 15); ctx.fill();
+  ctx.fillStyle = "#FFD21F"; ctx.beginPath(); ctx.roundRect(x0, y0, Math.max(30, w * clamp(done / total)), h, 15); ctx.fill();
+  if (label) { shadowText(true); ctx.fillStyle = "#fff"; ctx.font = '800 26px "Inter"'; ctx.fillText(label, x0 + w + 18, y0 + 25); }
+  ctx.restore();
+}
+// régua de altura fixa à direita (contador do episódio)
+function ruler(h, a, max = 50) {
+  if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha = clamp(a); const x = W - 90, y0 = 1230, y1 = 700;
+  ctx.fillStyle = "rgba(0,0,0,.4)"; ctx.beginPath(); ctx.roundRect(x - 16, y1 - 20, 32, y0 - y1 + 40, 16); ctx.fill();
+  const yh = lerp(y0, y1, clamp(h / max));
+  ctx.fillStyle = "#FFD21F"; ctx.beginPath(); ctx.roundRect(x - 9, yh, 18, y0 - yh, 9); ctx.fill();
+  ctx.font = '800 24px "Inter"'; ctx.textAlign = "right"; ctx.textBaseline = "middle"; shadowText(true);
+  for (let m = 0; m <= max; m += 10) { const y = lerp(y0, y1, m / max); ctx.fillStyle = "#fff"; ctx.fillRect(x - 28, y - 2, 12, 4); ctx.fillText(m + " m", x - 36, y); }
+  ctx.font = '900 40px "Inter"'; ctx.lineJoin = "round"; ctx.lineWidth = 9; ctx.strokeStyle = "#111"; const lab = (h < 10 ? h.toFixed(1).replace(".", ",") : Math.round(h)) + " m";
+  ctx.strokeText(lab, x - 34, yh - 34); ctx.fillStyle = "#FFD21F"; ctx.fillText(lab, x - 34, yh - 34);
+  ctx.restore();
+}
+function project(v, cam = camera) { const p = (v.isVector3 ? v.clone() : new THREE.Vector3(...v)).project(cam); return [(p.x + 1) / 2 * W, (1 - p.y) / 2 * H, p.z]; }
+// linha de cota no mundo (projetada)
+function dimLine(a3, b3, text, a, side = 1) {
+  if (a <= 0) return;
+  const A = project(a3), B = project(b3); if (A[2] > 1 || B[2] > 1) return;
+  ctx.save(); ctx.globalAlpha = clamp(a); ctx.strokeStyle = "#FFD21F"; ctx.lineWidth = 6; ctx.shadowColor = "rgba(0,0,0,.6)"; ctx.shadowBlur = 8;
+  const ox = 40 * side; ctx.beginPath(); ctx.moveTo(A[0] + ox, A[1]); ctx.lineTo(A[0] + ox, lerp(A[1], B[1], easeOut(a))); ctx.stroke();
+  for (const P of [A, B]) { ctx.beginPath(); ctx.moveTo(P[0] + ox - 18, P[1]); ctx.lineTo(P[0] + ox + 18, P[1]); ctx.stroke(); }
+  ctx.font = '900 56px "Inter"'; ctx.textAlign = side > 0 ? "left" : "right"; ctx.lineJoin = "round"; ctx.lineWidth = 10; ctx.strokeStyle = "#111"; ctx.shadowBlur = 0;
+  const ym = (A[1] + B[1]) / 2; ctx.strokeText(text, A[0] + ox + 24 * side, ym); ctx.fillStyle = "#FFD21F"; ctx.fillText(text, A[0] + ox + 24 * side, ym);
+  ctx.restore();
+}
+function handle() { ctx.save(); ctx.globalAlpha = 0.9; shadowText(true); ctx.fillStyle = "#fff"; ctx.font = '800 30px "Inter"'; ctx.letterSpacing = "2px"; ctx.textAlign = "right"; ctx.fillText("@to.scale8", W - 56, 210); ctx.restore(); }
+function serie(t) {
+  ctx.save(); shadowText(true); ctx.fillStyle = "rgba(255,255,255,.92)"; ctx.font = '800 28px "Inter"'; ctx.letterSpacing = "4px"; ctx.fillText("E SE...?  ·  EP 10  ·  ABSURDO", 64, 210); ctx.restore();
+  ctx.save(); ctx.fillStyle = "rgba(0,0,0,.35)"; ctx.fillRect(0, 0, W, 10); ctx.fillStyle = "#FFD21F"; ctx.fillRect(0, 0, W * clamp(t / DURATION), 10); ctx.restore();
+}
+
+// ================= câmera =================
+function look(a, b, k, cam = camera) { const p = a.p.map((v, i) => lerp(v, b.p[i], k)), q = a.q.map((v, i) => lerp(v, b.q[i], k)); cam.position.set(...p); cam.lookAt(...q); }
+const S = (p, q) => ({ p, q });
+const CUTS = (() => {
+  const c = TL.segs.map(s => s.start);
+  TL.words.forEach((w, i) => { const p = TL.words[i - 1]; if (p && p.seg === w.seg && /[.?!…:]$/.test(p.w)) c.push(w.s - 0.12); });
+  c.sort((a, b) => a - b);
+  const out = [], ends = [...c.slice(1), TL.total];
+  c.forEach((x, i) => { out.push(x); const len = ends[i] - x; if (len > 4.6) { const n = Math.ceil(len / 3.6); for (let k = 1; k < n; k++) out.push(x + len * k / n); } });
+  return out;
+})();
+function cam(t, t0, t1, shots, c = camera, sh = 0) {
+  const cs = CUTS.filter(x => x > t0 + 0.6 && x < t1 - 0.6);
+  let i = 0, s0 = t0, s1 = t1;
+  for (const x of cs) { if (t >= x) { i++; s0 = x; } else { s1 = x; break; } }
+  const [A, B] = shots[i % shots.length], u = prog(t, s0, s1);
+  const k = 0.55 * u + 0.45 * (1 - Math.cos(Math.PI * u)) / 2;
+  look(A, B, k, c);
+  if (sh) { c.position.x += sh; c.position.y += sh * 0.6; }
+  return i;
+}
+
+// ================= seek =================
+window.seek = function (t) {
+  const seg = TL.segs.find(s => t >= s.start && t < s.end) || TL.segs[TL.segs.length - 1];
+  const lt = t - seg.start, P = guy.userData.P;
+  guy.position.set(GX, 0.08, GZ); guy.rotation.set(0, -0.35, 0); guy.scale.setScalar(1); pose(P, { rx: -0.3, rz: 0.1 }); P.mouth.scale.set(1, 1, 1);
+  P.eyeL.scale.set(1, 1, 1); P.eyeR.scale.set(1, 1, 1); P.bun.visible = true;
+  scaleP.visible = false; desk.visible = false; tower.visible = true;
+  scene.background.copy(SKY); scene.fog.color.copy(SKY); hemi.intensity = 1.35; sun.intensity = 2.4;
+  hideNotes(); drawBricks(null, t, null, false);
+  let H10 = 10;
+  const hud = [], fx = [];
+
+  if (seg.id === "hook") {
+    // pilha cresce rápido, notas caindo no topo
+    const h = lerp(0.15, 2.6, easeOut(prog(t, 0, seg.end))); setTower(h);
+    for (let i = 0; i < 24; i++) { const u = ((t * 1.6 + i / 24) % 1); noteAt(i, TX + (hash(i) - .5) * 0.04 * (1 - u), h + 1.6 * (1 - u) + 0.01, TZ + (hash(i + 3) - .5) * 0.03 * (1 - u), (1 - u) * 2 * hash(i + 5), hash(i) * 0.3, (1 - u) * 3 * hash(i + 7)); }
+    // mascote entra pulando (arco + squash)
+    pose(P, { rx: -1.2 + 0.15 * Math.sin(t * 4), rz: 0.2, lx: -0.4, lz: -0.4, hy: -0.3, hx: -0.35 }); P.mouth.scale.set(1.2, 2.2, 1);
+    if (t < 0.75) { const u = prog(t, 0, 0.42); guy.position.x = lerp(GX + 1.2, GX, easeOut(u)); guy.position.y = 0.08 + Math.max(0, 0.6 * Math.sin(Math.PI * u));
+      const sq = t < 0.42 ? 1 + 0.12 * Math.sin(Math.PI * u) : 1 - 0.22 * Math.exp(-(t - 0.42) * 9) * Math.cos((t - 0.42) * 22); guy.scale.set(1 / Math.sqrt(sq), sq, 1 / Math.sqrt(sq)); }
+    cam(t, seg.start, seg.end, [[S([1.6, 1.5, 4.6], [0.3, 1.5, 0.2]), S([1.3, 1.3, 3.9], [0.3, 1.6, 0.2])], [S([-1.0, 0.35, 1.9], [0.0, 2.0, 0.2]), S([-0.85, 0.3, 1.6], [0.0, 2.3, 0.2])], [S([-1.6, 2.4, 3.6], [0.2, 1.5, 0.3]), S([-1.2, 2.2, 3.0], [0.2, 1.6, 0.3])]]);
+    const tD = wordTime("hook", "dinheiro") ?? seg.end - 1;
+    hud.push(["ruler", h, clamp(lt / 0.3)]);
+    if (t > (wordTime("hook", "nota", 1) ?? seg.start + 3) - 0.1) hud.push(["counter", "META", "R$ 1.000.000", t > tD ? "ATÉ A ÚLTIMA NOTA" : "EM NOTAS DE R$ 2", clamp((t - (wordTime("hook", "nota", 1) ?? 3) - 0.3) / 0.3), "#FFD21F"]);
+  } else if (seg.id === "erro") {
+    const tB = wordTime("erro", "balançar") ?? seg.start + 1.5, tV = wordTime("erro", "vento") ?? seg.start + 3, tT = wordTime("erro", "topo") ?? tV + 0.6;
+    const h = lerp(2.6, 10, easeOut(prog(t, seg.start, tB - 0.3)));
+    const amp = t < tB - 0.4 ? 0 : 0.018 * easeOut(prog(t, tB - 0.4, tB + 0.6)) * Math.sin((t - tB) * 5);
+    let keep = 1, bend = amp;
+    if (t > tV - 0.1) { bend = amp + 0.05 * easeOut(prog(t, tV - 0.1, tT)); }
+    if (t > tT) keep = 0.62;
+    setTower(h, bend, 0, keep);
+    if (t > tT) { const sp = towerPoint(1); for (let i = 0; i < 260; i++) { const f = lerp(0.62, 1, hash(i + 11)); const p0 = towerPoint(f); flutter(i, p0, t - tT - hash(i) * 0.3, 3.2, 1.3, 1); } }
+    pose(P, t < tT ? { rx: -0.4, rz: 0.3, lx: -0.4, lz: -0.3, hx: -0.6, hy: -0.2 } : { rx: -2.8, rz: -0.4, lx: -2.8, lz: 0.4, hx: -0.5, hy: 0.4 * Math.sin(t * 2) });
+    if (t > tT) { P.mouth.scale.set(1.5, 3, 1); P.eyeL.scale.set(1.3, 1.6, 1); P.eyeR.scale.set(1.3, 1.6, 1); P.bun.visible = false; }
+    if (t < tV - 0.12) cam(t, seg.start, tV - 0.12, [[S([3.0, 1.0, 9.0], [0.3, 5.0, 0]), S([2.6, 1.1, 8.0], [0.3, 5.4, 0])], [S([0.9, 9.0, 3.6], [0.0, 8.8, 0.2]), S([0.6, 9.4, 3.2], [0.0, 9.2, 0.2])]]);
+    else cam(t, tV - 0.12, seg.end, [[S([-3.5, 3.0, 13.0], [3.0, 6.0, 0]), S([-2.5, 3.2, 12.0], [4.0, 5.5, 1])], [S([2.2, 1.6, 4.2], [GX, 1.6, GZ]), S([1.9, 1.5, 3.7], [GX, 1.7, GZ])]]);
+    hud.push(["ruler", h * keep, 1]);
+    if (t > tT) hud.push(["pill", "TOPO VOOU", 540, 640, clamp((t - tT) / 0.3), false]);
+    fx.push(["tag", "FUUUU!", W / 2 - 120, 860, clamp((t - tV) / 0.15) * (1 - prog(t, tT + 0.2, tT + 0.5)), "#FFFFFF", 110]);
+    fx.push(["tag", "VUUUSH!", W / 2 + 80, 1000, clamp((t - tT) / 0.15) * (1 - prog(t, tT + 1.6, tT + 2.0)), "#FFFFFF", 120]);
+  } else if (seg.id === "conta") {
+    const tU = wordTime("conta", "um") ?? seg.start + 1.5, tQ = wordTime("conta", "quinhentas") ?? seg.start + 3, tC = wordTime("conta", "cada") ?? seg.start + 5, tDe = wordTime("conta", "décimo") ?? seg.end - 2;
+    setTower(1.2);
+    // pallet com 2 maços na mão; nota única em close
+    P.bun.visible = true;
+    if (t < tC - 0.12) {
+      pose(P, { rx: -1.4, rz: 0.1, lx: -0.3, lz: -0.3, hy: 0.25 }); guy.rotation.y = 0.3;
+      cam(t, seg.start, tC - 0.12, [[S([2.4, 1.8, 4.6], [0.4, 1.3, 0.3]), S([2.0, 1.7, 4.0], [0.4, 1.35, 0.3])], [S([-1.2, 1.6, 3.4], [0.5, 1.2, 0.4]), S([-0.9, 1.5, 3.0], [0.5, 1.25, 0.4])], [S([0.6, 2.2, 5.6], [0.3, 1.2, 0.2]), S([0.4, 2.0, 5.0], [0.3, 1.2, 0.2])]]);
+      if (t > tU - 0.1) hud.push(["counter", t < tQ ? "R$ 1.000.000 ÷ R$ 2" : "NOTAS NA PILHA", t < tQ ? "= ?" : fmt(lerp(1, 500000, easeOut(prog(t, tQ, tQ + 1.0)))), "NOTAS DE DOIS REAIS", clamp((t - tU + 0.1) / 0.3), "#FFD21F"]);
+    } else {
+      // close numa nota no topo da pilha
+      pose(P, { rx: -0.3, rz: 0.1, lx: -0.2, lz: -0.2, hx: 0.3 });
+      noteAt(0, TX + 0.01, 1.2 + 0.002 + 0.03 * (1 - easeOut(prog(t, tC, tC + 0.4))), TZ, -Math.PI / 2, 0, 0.08);
+      cam(t, tC - 0.12, seg.end, [[S([0.12, 1.42, 0.45], [0.0, 1.2, 0.2]), S([0.09, 1.36, 0.38], [0.0, 1.2, 0.2])], [S([0.3, 1.22, 0.42], [0.0, 1.17, 0.2]), S([0.26, 1.21, 0.36], [0.0, 1.17, 0.2])]]);
+      hud.push(["counter", "NOTAS NA PILHA", "500.000", "NOTAS DE DOIS REAIS", 1, "#FFD21F"]);
+      if (t > tDe - 0.1) hud.push(["card", "ESPESSURA DE 1 NOTA", "~0,1 mm", "ORDEM DE GRANDEZA (PAPEL-MOEDA)", clamp((t - tDe + 0.1) / 0.3), 620]);
+    }
+  } else if (seg.id === "altura") {
+    const tC = wordTime("altura", "cinquenta") ?? seg.start + 1.5, tP = wordTime("altura", "prédio") ?? seg.start + 3.5, tL = wordTime("altura", "largura") ?? seg.end - 2.5, tE = wordTime("altura", "e", 0) ?? tL - 0.6;
+    const tLs = tL - 0.9;
+    const h = lerp(1.2, 50, easeInOut(prog(t, seg.start + 0.1, tC + 0.6))); setTower(h, 0.002 * Math.sin(t * 1.3));
+    pose(P, { rx: -0.3, rz: 0.3, lx: -0.3, lz: -0.3, hx: -0.7, hy: 0.1 }); P.mouth.scale.set(1.2, 2.5, 1);
+    if (t < tP - 0.12) {
+      cam(t, seg.start, tP - 0.12, [[S([2.5, 0.6, 5.5], [0.2, 4.0, 0]), S([2.8, 0.5, 6.0], [0.1, 7.0, 0])], [S([-14, 8, 48], [3, 22, 0]), S([-12, 9, 44], [3, 24, 0])]]);
+    } else if (t < tLs) {
+      cam(t, tP - 0.12, tLs, [[S([-16, 14, 58], [4, 25, 0]), S([-13, 16, 54], [4, 26, 0])], [S([-6, 2, 34], [3, 26, -1]), S([-5, 2, 31], [3, 27, -1])]]);
+      fx.push(["dim", [TX, 0, TZ], [TX, 50, TZ], "~50 m", clamp((t - tP + 0.1) / 0.5), -1]);
+      fx.push(["floors", clamp((t - tP) / 0.6)]);
+    } else {
+      // largura: câmera ao pé da torre olhando para cima, mascote ao lado
+      cam(t, tLs, seg.end, [[S([-1.0, 0.7, 2.4], [0.0, 1.5, 0.2]), S([-0.85, 0.6, 2.0], [0.0, 2.2, 0.2])], [S([0.25, 1.2, 0.9], [0.0, 1.3, 0.2]), S([0.2, 1.25, 0.75], [0.0, 1.35, 0.2])]]);
+      if (t > tL - 0.05) fx.push(["width", clamp((t - tL + 0.05) / 0.3)]);
+    }
+    hud.push(["ruler", h, 1]);
+    if (t > tC - 0.1) hud.push(["counter", "ALTURA DA PILHA", "~50 m", t > tP - 0.1 ? "≈ PRÉDIO DE 17 ANDARES" : "500 MIL × 0,1 mm", clamp((t - tC + 0.1) / 0.3), "#FFD21F"]);
+  } else if (seg.id === "peso") {
+    const tC = wordTime("peso", "cada") ?? seg.start + 1.5, tQ = wordTime("peso", "quatrocentos") ?? seg.start + 3.5, tS = wordTime("peso", "seis") ?? seg.end - 1.5;
+    tower.visible = false; scaleP.visible = true; P.bun.visible = false;
+    const base = new THREE.Vector3(scaleP.position.x, scaleP.position.y + 0.12, scaleP.position.z);
+    const tDrop = tQ - 0.75;
+    drawBricks(tDrop, t, base, t > tDrop);
+    const kg = t < tDrop ? 0 : Math.round(lerp(0, 420, easeOut(prog(t, tDrop, tQ + 0.4))));
+    setDisp(t < tDrop ? "0 kg" : (t > tQ + 0.4 ? "+400 kg" : kg + " kg"));
+    guy.position.set(-1.0, 0.08, -0.35); guy.rotation.y = -0.5;
+    pose(P, t > tQ ? { rx: -2.6, rz: -0.3, lx: -2.6, lz: 0.3, hx: 0.2 } : { rx: -0.5, rz: 0.3, lx: -0.5, lz: -0.3, hy: -0.2 });
+    if (t > tQ) { P.mouth.scale.set(1.4, 3, 1); P.eyeL.scale.set(1.3, 1.6, 1); P.eyeR.scale.set(1.3, 1.6, 1); }
+    let sh = 0; if (t > tQ - 0.2 && t < tQ + 0.3) sh = Math.sin(t * 70) * 0.03;
+    if (t < tC - 0.12) cam(t, seg.start, tC - 0.12, [[S([1.0, 2.0, 5.2], [-1.4, 1.0, 0.4]), S([0.7, 1.9, 4.7], [-1.4, 1.0, 0.4])]], camera, sh);
+    else if (t < tC + 1.6) { // close na nota sobre a balança (1 g)
+      noteAt(0, base.x, base.y + 0.005, base.z, -Math.PI / 2, 0, 0.2);
+      look(S([base.x + 0.5, 0.9, base.z + 0.9], [base.x, 0.25, base.z]), S([base.x + 0.4, 0.75, base.z + 0.7], [base.x, 0.22, base.z]), easeOut(prog(t, tC - 0.12, tC + 1.6)));
+      hud.push(["card", "1 NOTA", "~1 g", "PAPEL-MOEDA (ORDEM DE GRANDEZA)", clamp((t - tC) / 0.3), 620]);
+    } else cam(t, tC + 1.6, seg.end, [[S([1.6, 1.9, 4.8], [-1.5, 1.0, 0.3]), S([1.3, 1.8, 4.3], [-1.5, 1.0, 0.3])], [S([-5.4, 1.8, 4.4], [-1.6, 1.0, 0.4]), S([-5.0, 1.7, 4.0], [-1.6, 1.0, 0.4])]], camera, sh);
+    if (t > tDrop) hud.push(["counter", "A PILHA INTEIRA", t > tQ + 0.4 ? "+400 kg" : kg + " kg", t > tS - 0.1 ? "≈ 6 PESSOAS ADULTAS" : "QUASE MEIA TONELADA", clamp((t - tDrop) / 0.3), "#FFD21F"]);
+    if (t > tS - 0.1) hud.push(["people", clamp((t - tS + 0.1) / 0.6)]);
+    fx.push(["tag", "TUM!", W / 2, 1000, clamp((t - tQ + 0.1) / 0.12) * (1 - prog(t, tQ + 1.0, tQ + 1.3)), "#FFFFFF", 150]);
+  } else if (seg.id === "contar") {
+    const tU = wordTime("contar", "uma") ?? seg.start + 1.5, tL = wordTime("contar", "levaria") ?? seg.end - 2, tS = wordTime("contar", "seis") ?? seg.end - 1;
+    tower.visible = false; desk.visible = true; P.bun.visible = true;
+    guy.position.set(-2.2, 0.08, 1.05); guy.rotation.y = 0;
+    const flick = Math.sin(t * 12);
+    pose(P, { rx: -1.15 + 0.15 * flick, rz: -0.25, lx: -1.0, lz: 0.25, hx: 0.35 }); P.mouth.scale.set(1, 1.4 + 0.4 * Math.abs(flick), 1);
+    // notas passando da mão para a pilha
+    for (let i = 0; i < 6; i++) { const u = ((t * 2 + i / 6) % 1); noteAt(i, -2.2 + lerp(-0.05, 0.35, u), 1.05 + 0.15 * Math.sin(Math.PI * u), 1.6, -Math.PI / 2 + 0.5 * Math.sin(Math.PI * u), 0, 0); }
+    // dia e noite passando
+    const days = t < tU ? 0 : 5.8 * easeInOut(prog(t, tU, tS + 0.6));
+    const dn = 0.5 + 0.5 * Math.cos(days * Math.PI * 2);
+    scene.background.copy(SKY).lerp(NIGHT, 1 - dn); scene.fog.color.copy(scene.background); hemi.intensity = lerp(0.45, 1.35, dn); sun.intensity = lerp(0.15, 2.4, dn);
+    if (t > tL) { P.eyeL.scale.set(1, 0.35, 1); P.eyeR.scale.set(1, 0.35, 1); }
+    cam(t, seg.start, seg.end, [[S([0.2, 2.3, 5.8], [-2.2, 1.35, 1.1]), S([-0.1, 2.2, 5.3], [-2.2, 1.35, 1.1])], [S([-5.0, 2.1, 4.8], [-2.2, 1.35, 1.1]), S([-4.6, 2.1, 4.4], [-2.2, 1.35, 1.1])], [S([-1.0, 1.9, 4.2], [-2.15, 1.3, 1.2]), S([-1.2, 1.85, 3.9], [-2.15, 1.3, 1.2])]]);
+    if (t > tU - 0.1) {
+      hud.push(["counter", "NOTAS CONTADAS", fmt(Math.min(500000, days / 5.787 * 500000)), "1 POR SEGUNDO, SEM PARAR", clamp((t - tU + 0.1) / 0.3), "#FFD21F"]);
+      hud.push(["bar", days, 5.787, clamp((t - tU + 0.1) / 0.3), ""]);
+      hud.push(["stamp", t > tS - 0.1 ? "~6 DIAS" : "DIA " + Math.min(6, Math.floor(days) + 1), clamp((t - tU + 0.1) / 0.3), "#1E6FD9"]);
+    }
+    if (t > tS - 0.1) hud.push(["card", "500 MIL SEGUNDOS", "≈ 139 horas", "= 5,8 DIAS SEM DORMIR", clamp((t - tS + 0.1) / 0.3), 620]);
+    fx.push(["tag", t > tL ? "ZZZ…" : "1, 2, 3…", W / 2 + 160, 950, clamp((t - tU) / 0.2), "#FFFFFF", 80]);
+  } else if (seg.id === "vento") {
+    const tE = wordTime("vento", "entorta") ?? seg.start + 2, tM = wordTime("vento", "mais") ?? tE + 1, tD = wordTime("vento", "desaba") ?? seg.start + 4, tQ = wordTime("vento", "quinhentas") ?? seg.start + 5;
+    let bend = 0.004 * Math.sin(t * 1.5), tilt = 0, keep = 1;
+    if (t > tE - 0.1) bend = lerp(0.004, 0.06, easeOut(prog(t, tE - 0.1, tE + 0.6)));
+    if (t > tM - 0.1) bend = lerp(0.06, 0.16, easeOut(prog(t, tM - 0.1, tM + 0.6)));
+    if (t > tD - 0.15) { const u = prog(t, tD - 0.15, tD + 1.8); tilt = 1.25 * easeIn(u); bend = 0.16 + 0.2 * u; keep = lerp(1, 0.05, easeIn(prog(t, tD, tD + 1.6))); }
+    setTower(50, bend, tilt, keep);
+    if (t > tD) {
+      for (let i = 0; i < NN; i++) {
+        const f = lerp(0.05, 1, hash(i + 31)); const ur = tD + 1.6 * Math.sqrt((1 - f) / 0.95); // instante em que a fração f se solta
+        if (t < ur) continue;
+        // posição da fração f quando se soltou
+        const u = prog(ur, tD - 0.15, tD + 1.8); const tl = 1.25 * easeIn(u), bd = 0.16 + 0.2 * u; const y = f * 50, x = bd * f * f * 50;
+        const c = Math.cos(-tl), s = Math.sin(-tl); const p0 = new THREE.Vector3(TX + x * c - y * s + (hash(i + 5) - .5) * 4, x * s + y * c, TZ + (hash(i + 9) - .5) * 14);
+        flutter(i, p0, t - ur, 4.0, 4.5, 3.0);
+      }
+    }
+    P.bun.visible = false;
+    pose(P, t < tD ? { rx: -0.4, rz: 0.4, lx: -0.4, lz: -0.4, hx: -0.7 } : { rx: -2.9, rz: -0.3, lx: -2.9, lz: 0.3, hx: -0.4 });
+    if (t > tD) { P.mouth.scale.set(1.5, 3.2, 1); P.eyeL.scale.set(1.3, 1.7, 1); P.eyeR.scale.set(1.3, 1.7, 1); guy.position.x = GX - 2.0 * easeOut(prog(t, tD, tD + 2)); }
+    let sh = 0; if (t > tD + 1.3 && t < tD + 2.2) sh = Math.sin(t * 60) * 0.25 * (1 - prog(t, tD + 1.3, tD + 2.2));
+    if (t < tD - 0.12) cam(t, seg.start, tD - 0.12, [[S([-10, 14, 56], [0, 26, 0]), S([-9, 15, 52], [0, 27, 0])], [S([-9, 40, 24], [3, 43, 0]), S([-8, 41, 22], [4.5, 43, 0])], [S([-18, 6, 40], [4, 24, 0]), S([-16, 7, 37], [4, 25, 0])]]);
+    else cam(t, tD - 0.12, seg.end, [[S([-28, 22, 58], [12, 10, 2]), S([-24, 18, 52], [12, 8, 3])], [S([-4, 1.4, 10], [8, 6, 0]), S([-3.6, 1.2, 9], [8, 4, 0])]], camera, sh);
+    hud.push(["ruler", t < tD ? 50 : 50 * keep * Math.cos(tilt), 1]);
+    fx.push(["tag", "CRAAAC!", W / 2, 820, clamp((t - tD) / 0.12) * (1 - prog(t, tD + 1.0, tD + 1.3)), "#FFFFFF", 140]);
+    if (t > tQ - 0.1) hud.push(["counter", "CHOVENDO NO BAIRRO", "500.000", "NOTAS DE R$ 2", clamp((t - tQ + 0.1) / 0.3), "#FFD21F"]);
+  } else if (seg.id === "virada") {
+    const tG = wordTime("virada", "ganhando") ?? seg.start + 1.5, tMil = wordTime("virada", "mil") ?? seg.start + 3, tC = wordTime("virada", "cinquenta") ?? seg.end - 3, tSg = wordTime("virada", "sem") ?? seg.end - 1.5;
+    // notas espalhadas pelo chão (fim da chuva)
+    for (let i = 0; i < 500; i++) { const r = 1 + hash(i) * 9, a = hash(i + 3) * 6.28; noteAt(i, GX + Math.cos(a) * r, 0.11 + 0.0004 * (i % 40), GZ + Math.sin(a) * r * 0.7, -Math.PI / 2, 0, hash(i + 7) * 6); }
+    tower.visible = false; P.bun.visible = true;
+    guy.rotation.y = -0.2;
+    pose(P, t < tC ? { rx: -1.3, rz: 0.2, lx: -0.3, lz: -0.3, hy: 0.2 } : { rx: -0.2, rz: 0.15, lx: -0.2, lz: -0.15, hx: 0.45 });
+    if (t > tC) { P.mouth.scale.set(1.2, 0.8, 1); P.eyeL.scale.set(1, 0.6, 1); P.eyeR.scale.set(1, 0.6, 1); }
+    cam(t, seg.start, seg.end, [[S([2.4, 2.0, 5.0], [GX, 1.3, GZ]), S([2.0, 1.9, 4.4], [GX, 1.35, GZ])], [S([-1.6, 1.6, 3.8], [GX, 1.4, GZ]), S([-1.2, 1.7, 3.3], [GX, 1.45, GZ])], [S([GX + 0.3, 1.9, 3.2], [GX, 1.6, GZ]), S([GX + 0.2, 1.85, 2.8], [GX, 1.65, GZ])], [S([4.0, 3.5, 7.5], [GX, 1.0, GZ]), S([3.4, 3.0, 6.6], [GX, 1.0, GZ])]]);
+    if (t > tMil - 0.1) hud.push(["card", "SALÁRIO MÍNIMO 2026", "R$ 1.621", "DECRETO FEDERAL (JAN/2026)", clamp((t - tMil + 0.1) / 0.3), 620]);
+    if (t > tC - 0.1) { const y = lerp(0, 51, easeOut(prog(t, tC, tC + 1.3))); hud.push(["counter", "PRA JUNTAR R$ 1 MILHÃO", (t > tC + 1.3 ? "+50" : Math.round(y)) + " anos", "≈ 617 SALÁRIOS MÍNIMOS", clamp((t - tC + 0.1) / 0.3), "#FF5A4E"]); }
+    if (t > tSg - 0.1) hud.push(["pill", "SEM GASTAR NADA", 540, 840, clamp((t - tSg + 0.1) / 0.3), false]);
+  } else if (seg.id === "cta") {
+    for (let i = 0; i < 500; i++) { const r = 1 + hash(i) * 9, a = hash(i + 3) * 6.28; noteAt(i, GX + Math.cos(a) * r, 0.11 + 0.0004 * (i % 40), GZ + Math.sin(a) * r * 0.7, -Math.PI / 2, 0, hash(i + 7) * 6); }
+    // algumas ainda caindo
+    for (let i = 500; i < 560; i++) { const u = ((t * 0.25 + hash(i)) % 1); noteAt(i, GX + (hash(i + 1) - .5) * 6, 5 - u * 5, GZ + (hash(i + 2) - .5) * 4 - 1, u * 6, u * 3 + i, u * 4); }
+    tower.visible = false;
+    pose(P, { rz: 0.4 + 2.2 * spring(lt - 0.3, 1.2, 0.5), rx: -0.3, lx: -0.2 }); P.mouth.scale.set(1, 2.5, 1);
+    cam(t, seg.start, seg.end, [[S([1.2, 2.2, 6.6], [GX, 1.7, GZ - 0.5]), S([1.0, 2.1, 5.8], [GX, 1.65, GZ - 0.5])], [S([3.0, 1.8, 5.6], [GX, 1.7, GZ - 0.5]), S([2.5, 2.0, 5.0], [GX, 1.7, GZ - 0.5])], [S([-1.2, 2.2, 6.2], [GX, 1.7, GZ - 0.5]), S([-0.6, 2.1, 5.6], [GX, 1.7, GZ - 0.5])]]);
+  }
+  notes.instanceMatrix.needsUpdate = true;
+  // near plane conforme distância
+  const far = camera.position.length() > 25; if ((camera.near > 0.06) !== far) { camera.near = far ? 0.5 : 0.05; camera.updateProjectionMatrix(); }
+  // sombra acompanha o foco
+  sun.target.position.set(camera.position.x * 0.3, 0, 0); sun.position.set(sun.target.position.x + 18, 40, 22);
+
+  renderer.render(scene, camera);
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.drawImage(glCanvas, 0, 0, W, H);
+  { const gr = ctx.createLinearGradient(0, 0, 0, 900); gr.addColorStop(0, "rgba(0,0,0,.55)"); gr.addColorStop(0.7, "rgba(0,0,0,.25)"); gr.addColorStop(1, "rgba(0,0,0,0)"); ctx.fillStyle = gr; ctx.fillRect(0, 0, W, 900); }
+  // destaque da torre em tomadas abertas (a torre real tem só 12 cm de largura)
+  if (tower.visible && Math.hypot(camera.position.x - TX, camera.position.z - TZ) > 12) {
+    const pts = []; for (let i = 0; i <= 24; i++) pts.push(project(towerPoint(Math.min(towerKeep, i / 24 * towerKeep))));
+    ctx.save(); ctx.lineCap = "round"; ctx.lineJoin = "round";
+    for (const [w, c] of [[16, "rgba(255,255,255,.9)"], [9, "#2F5D8A"]]) { ctx.strokeStyle = c; ctx.lineWidth = w; ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke(); }
+    ctx.restore();
+  }
+  handle(); serie(t);
+
+  if (seg.id === "hook") {
+    const tEnd = (wordTime("hook", "nota", 1) ?? seg.start + 3) - 0.05;
+    const a = 1 - prog(t, tEnd, tEnd + 0.3);
+    const s1 = spring(lt - 0.05, 1.6, 0.7), s2 = spring(lt - 0.22, 1.3, 0.5), s3 = spring(lt - 0.4, 1.6, 0.7);
+    if (a > 0) {
+      ctx.save(); ctx.textAlign = "center"; ctx.lineJoin = "round";
+      ctx.globalAlpha = a * clamp(s1 * 1.5); ctx.font = '800 66px "Inter"'; ctx.lineWidth = 12; ctx.strokeStyle = "#111"; ctx.strokeText("E se você empilhasse", W / 2, 360 + 30 * (1 - s1)); ctx.fillStyle = "#fff"; ctx.fillText("E se você empilhasse", W / 2, 360 + 30 * (1 - s1));
+      ctx.save(); ctx.globalAlpha = a * clamp(s2 * 1.5); ctx.translate(W / 2, 500); ctx.scale(0.75 + 0.25 * s2, 0.75 + 0.25 * s2);
+      ctx.font = '900 118px "Inter"'; ctx.lineWidth = 20; ctx.strokeText("R$ 1 MILHÃO", 0, 0); ctx.fillStyle = "#FFD21F"; ctx.fillText("R$ 1 MILHÃO", 0, 0); ctx.restore();
+      ctx.globalAlpha = a * clamp(s3 * 1.5); ctx.font = '800 66px "Inter"'; ctx.lineWidth = 12; ctx.strokeStyle = "#111"; ctx.strokeText("em notas de R$ 2?", W / 2, 640 + 30 * (1 - s3)); ctx.fillStyle = "#fff"; ctx.fillText("em notas de R$ 2?", W / 2, 640 + 30 * (1 - s3));
+      ctx.restore();
+    }
+  }
+  for (const f of fx) {
+    if (f[0] === "tag") tag(f[1], f[2], f[3], f[4], f[5], f[6]);
+    if (f[0] === "dim") dimLine(f[1], f[2], f[3], f[4], f[5]);
+    if (f[0] === "floors") { // marca 17 andares no prédio
+      const a = f[1]; if (a <= 0) continue; const top = project([TALL.position.x - 3.6, 51, -1.0]), bot = project([TALL.position.x - 3.6, 0, -1.0]);
+      if (top[2] < 1) { ctx.save(); ctx.globalAlpha = a; for (let i = 1; i <= 17; i++) { const p = project([TALL.position.x - 3.6, i * 3, -1.0]); ctx.fillStyle = "#FFD21F"; ctx.fillRect(p[0] - 14, p[1] - 3, 28, 6); }
+        ctx.restore(); tag("17 ANDARES", top[0] + 90, Math.max(290, top[1] - 50), a, "#FFFFFF", 52); }
+    }
+    if (f[0] === "width") { const a = f[1]; const L = project([TX - NOTE_W / 2, 1.9, TZ + NOTE_D / 2]), R = project([TX + NOTE_W / 2, 1.9, TZ + NOTE_D / 2]);
+      ctx.save(); ctx.globalAlpha = a; ctx.strokeStyle = "#FFD21F"; ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(L[0], L[1]); ctx.lineTo(R[0], R[1]); ctx.stroke();
+      for (const p of [L, R]) { ctx.beginPath(); ctx.moveTo(p[0], p[1] - 18); ctx.lineTo(p[0], p[1] + 18); ctx.stroke(); } ctx.restore();
+      tag("~12 cm", (L[0] + R[0]) / 2, L[1] - 60, a, "#FFD21F", 64); }
+  }
+  for (const h of hud) {
+    if (h[0] === "counter") counter(h[1], h[2], h[3], h[4], h[5]);
+    if (h[0] === "pill") pill(h[1], h[2], h[3], h[4], h[5]);
+    if (h[0] === "stamp") stamp(h[1], h[2], h[3]);
+    if (h[0] === "bar") bar(h[1], h[2], h[3], h[4]);
+    if (h[0] === "card") card(h[1], h[2], h[3], h[4], h[5]);
+    if (h[0] === "ruler") ruler(h[1], h[2]);
+    if (h[0] === "people") { ctx.save(); ctx.globalAlpha = clamp(h[1]); ctx.font = '80px "Inter"'; for (let i = 0; i < 6; i++) { const k = clamp(h[1] * 6 - i); ctx.globalAlpha = k; ctx.fillText("🧍", 64 + i * 92, 640 + 20 * (1 - easeOut(k))); } ctx.restore(); }
+  }
+  if (seg.id === "cta") {
+    const a = clamp(spring(lt - 0.2, 1.4, 0.7) * 1.3);
+    const tQ = wordTime("cta", "qual") ?? seg.start + 2.5; const b = clamp(spring(t - tQ + 0.1, 1.4, 0.7) * 1.3);
+    ctx.save(); ctx.globalAlpha = a;
+    ctx.textAlign = "center"; ctx.lineJoin = "round"; ctx.font = '900 84px "Inter"'; ctx.lineWidth = 18; ctx.strokeStyle = "#111";
+    ctx.strokeText("SÓ UMA SIMULAÇÃO", W / 2, 300); ctx.fillStyle = "#FFD21F"; ctx.fillText("SÓ UMA SIMULAÇÃO", W / 2, 300);
+    ctx.globalAlpha = b;
+    ctx.fillStyle = "#FFD21F"; ctx.beginPath(); ctx.roundRect(110, 370, 860, 250, 28); ctx.fill();
+    ctx.fillStyle = "#111"; ctx.font = '900 66px "Inter"'; ctx.fillText("Qual a próxima", W / 2, 470); ctx.fillText("experiência?", W / 2, 555);
+    ctx.font = '800 40px "Inter"'; ctx.fillStyle = "#fff"; ctx.lineWidth = 10;
+    const ops = ["⚡ 40 energéticos", "🎈 quarto cheio de bexigas", "🌶️ 100 pimentas"];
+    ops.forEach((o, i) => { const c = clamp(spring(t - tQ - 0.3 - i * 0.18, 1.6, 0.7) * 1.3); ctx.globalAlpha = b * c; ctx.fillStyle = "rgba(0,0,0,.55)"; ctx.beginPath(); ctx.roundRect(200, 650 + i * 78 + 10 * (1 - c), 680, 64, 32); ctx.fill(); ctx.fillStyle = "#fff"; ctx.fillText(o, W / 2, 696 + i * 78 + 10 * (1 - c)); });
+    ctx.globalAlpha = b; ctx.font = '900 58px "Inter"'; ctx.lineWidth = 14; ctx.strokeStyle = "#111"; ctx.strokeText("COMENTA ↓", W / 2, 950); ctx.fillStyle = "#fff"; ctx.fillText("COMENTA ↓", W / 2, 950);
+    ctx.globalAlpha = a; ctx.font = '700 28px "Inter"'; ctx.fillStyle = "rgba(255,255,255,.95)"; ctx.strokeStyle = "rgba(0,0,0,.6)"; ctx.lineWidth = 6;
+    ctx.strokeText("Simulação hipotética. Valores aproximados.", W / 2, 1830); ctx.fillText("Simulação hipotética. Valores aproximados.", W / 2, 1830);
+    ctx.restore();
+  }
+  captions(t);
+};
+window.DURATION = DURATION;
+Promise.all(['900 92px "Inter"', '800 34px "Inter"'].map(f => document.fonts.load(f))).then(() => { window.seek(0); window.READY = true; });
+</script>
+</body></html>

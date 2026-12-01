@@ -163,3 +163,15 @@ checklist do fim dele antes de publicar. Leia o `pilar.html` inteiro antes de es
 - Novidades no `exemplo-ep09/cena.html`: `organLabel()` (rótulo com linha que acende só quando o órgão é citado),
   `timeline()` (régua fixa embaixo com os marcos 15 MIN → 1 HORA → 2 DIAS → 2 SEMANAS), `card()` (cartão de dado com
   fonte) e CTA com 3 opções na tela.
+
+## Lições do ep10 (01/12, 1 milhão de reais em notas de R$ 2)
+- `run_tts.sh`: o teste `grep -qi "^ERROR" pip.log` dava PIPFAIL falso por causa do aviso inofensivo
+  "ERROR: pip's dependency resolver ..." (o pip tinha instalado tudo). Agora espera o PROCESSO do pip acabar
+  (`pgrep -f "pip install"`) e só então confere "Successfully installed" (ver `exemplo-ep10/run_tts.sh`).
+- `analisa.py` (exemplo-ep05) lia `v_<trecho>.wav`, mas o tts.py grava `voz_<trecho>.wav`: corrigido no kit.
+- Objeto em escala real muito fino (torre de notas: 12 cm de largura x 50 m de altura) SOME nas tomadas abertas
+  (vira 2-3 px). Solução: desenhar no HUD uma linha de destaque projetada ao longo do eixo do objeto quando a câmera
+  está longe (> 12 m) + linha de cota "~50 m" + marcas dos 17 andares no prédio vizinho (ver `exemplo-ep10/cena.html`).
+- Prédios do outro lado da rua tampam a tomada aberta feita "de trás" da rua: deixar um vão na fileira da frente
+  na direção da câmera.
+- Tempos desta rodada: pip ~6 min; TTS 9 trechos ~21 min (todos com similaridade ≥ 0,87 na 1ª passada); vídeo de 89 s.

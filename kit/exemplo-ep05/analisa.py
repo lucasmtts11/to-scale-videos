@@ -5,7 +5,7 @@ segs = json.load(open("roteiro.json"))
 ids = sys.argv[1:] or [s["id"] for s in segs]
 for s in segs:
     if s["id"] not in ids: continue
-    a, sr = sf.read(f"v_{s['id']}.wav", dtype="float32")
+    a, sr = sf.read(f"voz_{s['id']}.wav", dtype="float32")
     idx = np.linspace(0, len(a)-1, int(len(a)*16000/sr)).astype(int); a16 = a[idx]
     r, _ = m.transcribe(a16, language="pt", word_timestamps=True); ws = [w for x in r for w in x.words]
     print(f"\n== {s['id']} ({len(a)/sr:.2f}s)\nROTEIRO: {s['text']}\nOUVIDO : {' '.join(w.word.strip() for w in ws)}")

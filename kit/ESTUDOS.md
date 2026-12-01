@@ -109,3 +109,8 @@ Conclusões:
 - [ ] Voz de referência carregada (log do tts.py mostra "voz de referência: ...wav")
 - [ ] Valor-chave ≥ 1,5 s na tela; nada cortado ou sobreposto no contact sheet
 - [ ] Pergunta final que vira pauta (de preferência com 3 opções na tela) + ressalva na legenda do post
+
+- Absurdo de ALTURA/TAMANHO (ep10): régua vertical fixa à direita (0 a 50 m) com a altura atual acesa em amarelo é o
+  contador do episódio; nas tomadas abertas, linha de cota "~50 m" e comparação com algo conhecido (prédio de 17 andares).
+  Virada que traz o número para a vida de quem assiste (anos de salário mínimo, com cartão "DECRETO FEDERAL") fecha melhor
+  que mais um número de física.
