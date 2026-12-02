@@ -175,3 +175,17 @@ checklist do fim dele antes de publicar. Leia o `pilar.html` inteiro antes de es
 - Prédios do outro lado da rua tampam a tomada aberta feita "de trás" da rua: deixar um vão na fileira da frente
   na direção da câmera.
 - Tempos desta rodada: pip ~6 min; TTS 9 trechos ~21 min (todos com similaridade ≥ 0,87 na 1ª passada); vídeo de 89 s.
+
+## Lições do ep11 (02/12, 40 latas de energético)
+- CONFERIR SINTAXE SEM CHROME enquanto o TTS roda: extrair o `<script type="module">` do cena.html para um .mjs e rodar
+  `node --check` (pegou "GX declarado duas vezes" ao montar a cena a partir de pedaços do ep09, sem abrir o Chrome).
+- Letreiro/texto pintado na parede do fundo na altura da câmera acaba atrás do contador do HUD e do título (ficou
+  "ENERGIA MÁXIMA" atrás do "~4 L" e do "NÃO TENTE ISSO"). Texto de cenário: fora da faixa 0-900 px ou não usar.
+- Corpo "fantasma" (setGhostBody) com 0,85 num boneco DEITADO deixou o mascote invisível na convulsão: quando o próprio
+  corpo é o assunto da tomada, usar 0,5-0,6 e mirar a câmera no meio do corpo deitado (não nos pés).
+- Máquina ao lado da cama (hemodiálise) na frente da câmera tampa o paciente: deixar o equipamento atrás da linha câmera→boneco.
+- Pílulas no centro (x=540) cobrem o rosto em close do mascote: em closes, pílulas à esquerda (x≈270-300).
+- Novidades no `exemplo-ep11/cena.html`: `ecg()` (eletrocardiograma no HUD com batimentos/min e modo "fora do ritmo"),
+  `beat()` (forma de onda, também usada para pulsar o coração do raio-x e no monitor 3D do hospital via CanvasTexture),
+  `blocks()` (8 blocos = "8× o limite diário"), latas instanciadas em pirâmide, latas amassadas no chão, cubos de açúcar
+  caindo e torre de 120 latas na virada. Tempos: pip ~7 min; TTS 10 trechos ~23 min (todos ≥ 0,83 e conferidos no analisa.py); vídeo de 101 s.

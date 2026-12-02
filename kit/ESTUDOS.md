@@ -114,3 +114,7 @@ Conclusões:
   contador do episódio; nas tomadas abertas, linha de cota "~50 m" e comparação com algo conhecido (prédio de 17 andares).
   Virada que traz o número para a vida de quem assiste (anos de salário mínimo, com cartão "DECRETO FEDERAL") fecha melhor
   que mais um número de física.
+
+- Tema que mexe com o CORAÇÃO (cafeína, susto, esforço): eletrocardiograma fixo no HUD com o número de batimentos
+  (80 → 155 → "fora do ritmo" → 72) é o contador do episódio, e o som de batida acelera junto (ep11). Limite diário
+  vira imagem: 8 blocos de "400 mg" enchendo, com cartão da fonte (FDA).

@@ -1,0 +1,688 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<style>html,body{margin:0;background:#000}canvas{display:block}#gl{position:absolute;left:-9999px}</style>
+</head><body>
+<canvas id="out" width="1080" height="1920"></canvas>
+<script src="timeline.js"></script>
+<script type="module">
+import * as THREE from "./node_modules/three/build/three.module.js";
+const W = 1080, H = 1920;
+const TL = window.TL;
+const DURATION = TL.total;
+
+// ================= utilitários =================
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const lerp = (a, b, k) => a + (b - a) * k;
+const prog = (t, a, b) => clamp((t - a) / (b - a));
+const easeOut = x => 1 - Math.pow(1 - clamp(x), 3);
+const easeInOut = x => { x = clamp(x); return x < .5 ? 4*x*x*x : 1 - Math.pow(-2*x + 2, 3) / 2; };
+function spring(t, f = 1.6, z = 0.6) { if (t <= 0) return 0; const w = 2*Math.PI*f, wd = w*Math.sqrt(1-z*z); return 1 - Math.exp(-z*w*t)*(Math.cos(wd*t) + (z*w/wd)*Math.sin(wd*t)); }
+const hash = n => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+function wordTime(seg, w, nth = 0) {
+  const list = TL.words.filter(x => x.seg === seg && x.w.toLowerCase().replace(/[^a-zà-ú0-9]/g, "").startsWith(w));
+  return list.length ? list[Math.min(nth, list.length - 1)].s : null;
+}
+
+// ================= renderer / cena =================
+const glCanvas = document.createElement("canvas"); glCanvas.id = "gl"; document.body.appendChild(glCanvas);
+const renderer = new THREE.WebGLRenderer({ canvas: glCanvas, antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1); renderer.setSize(W, H, false);
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x40211C);
+const camera = new THREE.PerspectiveCamera(50, W / H, 0.1, 200);
+scene.add(new THREE.HemisphereLight(0xFFF1DC, 0x6B3A34, 1.4));
+const sun = new THREE.DirectionalLight(0xFFE2B8, 2.3);
+sun.position.set(5, 9, 7); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -7, right: 7, top: 7, bottom: -7, near: 1, far: 30 }); sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.03;
+scene.add(sun);
+const M = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.85, flatShading: true, ...extra });
+const box = (w, h, d, mat) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.castShadow = m.receiveShadow = true; return m; };
+const cyl = (rt, rb, h, seg, mat) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg), mat); m.castShadow = m.receiveShadow = true; return m; };
+function textTex(lines, w = 512, h = 256, bg = "#fff", fg = "#222", size = 70) {
+  const c = document.createElement("canvas"); c.width = w; c.height = h; const g = c.getContext("2d");
+  g.fillStyle = bg; g.fillRect(0, 0, w, h); g.fillStyle = fg; g.textAlign = "center"; g.textBaseline = "middle"; g.font = `900 ${size}px Inter, sans-serif`;
+  lines.forEach((l, i) => g.fillText(l, w / 2, h / 2 + (i - (lines.length - 1) / 2) * size * 1.1));
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+
+// ---- quarto gamer escuro com neon: piso de madeira, parede roxa, fita de LED, pôster
+scene.background = new THREE.Color(0x1C1630);
+{
+  const c = document.createElement("canvas"); c.width = c.height = 256; const g = c.getContext("2d");
+  for (let i = 0; i < 8; i++) { g.fillStyle = i % 2 ? "#7A5236" : "#8A5E3E"; g.fillRect(0, i * 32, 256, 32); g.fillStyle = "rgba(0,0,0,.25)"; g.fillRect(0, i * 32, 256, 2); g.fillRect((i * 97) % 256, i * 32, 2, 32); }
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(12, 12); t.colorSpace = THREE.SRGBColorSpace;
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.MeshStandardMaterial({ map: t, roughness: 0.7 })); floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+}
+const wall = box(40, 6, 0.2, M(0x3B2E63)); wall.position.set(0, 3, -4.2); scene.add(wall);
+const sideWall = box(0.2, 6, 30, M(0x33285A)); sideWall.position.set(-6.5, 3, 8); scene.add(sideWall);
+const ledMat = new THREE.MeshBasicMaterial({ color: 0x31E6FF });
+{ const led = box(40, 0.06, 0.06, ledMat); led.position.set(0, 4.2, -4.08); scene.add(led);
+  const led2 = box(40, 0.05, 0.05, new THREE.MeshBasicMaterial({ color: 0xFF3FD2 })); led2.position.set(0, 0.12, -4.08); scene.add(led2);
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 0.72), new THREE.MeshBasicMaterial({ map: textTex(["⚡ ENERGIA MÁXIMA ⚡"], 1200, 300, "#1C1630", "#31E6FF", 110) }));
+  sign.position.set(-0.8, 4.75, -4.08);
+  const poster = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 1.6), new THREE.MeshStandardMaterial({ map: textTex(["LEVEL", "UP!"], 300, 400, "#FF3FD2", "#FFFFFF", 110), roughness: 0.8 }));
+  poster.position.set(2.8, 2.0, -4.08); scene.add(poster);
+  const pl = new THREE.PointLight(0x7FE8FF, 6, 9); pl.position.set(-0.5, 3.0, -2.5); scene.add(pl);
+}
+// mesa (à esquerda do boneco)
+const TABLE_X = -1.55, TABLE_Z = 0.2, TABLE_Y = 0.78;
+const table = new THREE.Group(); scene.add(table);
+{ const top = box(1.5, 0.08, 1.1, M(0x2A2A30)); top.position.y = TABLE_Y - 0.04; table.add(top);
+  const rim = box(1.52, 0.03, 1.12, M(0xFF3FD2)); rim.position.y = TABLE_Y - 0.075; table.add(rim);
+  for (const [x, z] of [[-0.65, -0.45], [0.65, -0.45], [-0.65, 0.45], [0.65, 0.45]]) { const l = box(0.06, TABLE_Y - 0.08, 0.06, M(0x9AA0A8, { metalness: 0.4 })); l.position.set(x, (TABLE_Y - 0.08) / 2, z); table.add(l); } }
+table.position.set(TABLE_X, 0, TABLE_Z);
+
+// ================= latas de energético (pirâmide 10+9+8+7+6 = 40) =================
+const CR = 0.036, CH = 0.15;
+function canGeo() {
+  const parts = [
+    [new THREE.CylinderGeometry(CR, CR, CH * 0.8, 12), [0.12, 0.32, 0.85], CH * 0.5],
+    [new THREE.CylinderGeometry(CR * 1.01, CR * 1.01, CH * 0.25, 12), [1.0, 0.82, 0.1], CH * 0.5],
+    [new THREE.CylinderGeometry(CR * 0.85, CR, CH * 0.1, 12), [0.8, 0.82, 0.86], CH * 0.95],
+    [new THREE.CylinderGeometry(CR, CR * 0.88, CH * 0.06, 12), [0.75, 0.77, 0.8], CH * 0.03],
+  ];
+  const pos = [], nor = [], col = [];
+  for (const [g0, c, y] of parts) { const g = g0.toNonIndexed(); g.translate(0, y, 0); pos.push(...g.attributes.position.array); nor.push(...g.attributes.normal.array); for (let i = 0; i < g.attributes.position.count; i++) col.push(...c); }
+  const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3)); return g;
+}
+const CGEO = canGeo();
+const canMat = M(0xFFFFFF, { vertexColors: true, roughness: 0.35, metalness: 0.35, flatShading: false });
+const NC = 40;
+const cans = new THREE.InstancedMesh(CGEO, canMat, NC); cans.castShadow = true; cans.frustumCulled = false; scene.add(cans);
+function pyramidSlots(rows, dx, dy) { const s = []; rows.forEach((n, r) => { for (let i = 0; i < n; i++) s.push([(i - (n - 1) / 2) * dx, r * dy]); }); return s; }
+const SLOTS = pyramidSlots([10, 9, 8, 7, 6], CR * 2.08, CH * 1.0);
+const PYR = [TABLE_X - 0.15, TABLE_Y, TABLE_Z - 0.1];
+function drawCans(t, t0, gone = 0, wob = 0) {
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), s = new THREE.Vector3(1, 1, 1), e = new THREE.Euler();
+  for (let i = 0; i < NC; i++) {
+    const p = SLOTS[i]; const d = (i / NC) * 0.9;
+    if (t0 == null || i >= NC - gone || t - t0 - d <= 0) { m.makeScale(0, 0, 0); cans.setMatrixAt(i, m); continue; }
+    const k = spring(t - t0 - d, 1.7, 0.55);
+    e.set(wob * Math.sin(t * 9 + i) * 0.05, hash(i) * 6, wob * Math.cos(t * 8 + i) * 0.05); q.setFromEuler(e);
+    v.set(PYR[0] + p[0], PYR[1] + p[1] + 1.2 * (1 - k), PYR[2]); m.compose(v, q, s); cans.setMatrixAt(i, m);
+  }
+  cans.instanceMatrix.needsUpdate = true;
+}
+// latas vazias amassadas no chão
+const crushed = new THREE.InstancedMesh(CGEO, canMat, NC); crushed.castShadow = true; crushed.frustumCulled = false; scene.add(crushed);
+function drawCrushed(n) {
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), s = new THREE.Vector3(1, 0.35, 1), e = new THREE.Euler();
+  for (let i = 0; i < NC; i++) {
+    if (i >= n) { m.makeScale(0, 0, 0); crushed.setMatrixAt(i, m); continue; }
+    e.set(Math.PI / 2, hash(i + 20) * 6, hash(i + 30) * 0.6); q.setFromEuler(e);
+    const a = hash(i + 40) * Math.PI * 2, r = 0.35 + 0.55 * hash(i + 50);
+    v.set(-0.35 + Math.cos(a) * r, 0.03, 0.9 + Math.sin(a) * r * 0.7); m.compose(v, q, s); crushed.setMatrixAt(i, m);
+  }
+  crushed.instanceMatrix.needsUpdate = true;
+}
+// torre gigante da virada (15 fileiras = 120 latas), no chão
+const NT = 120;
+const tower = new THREE.InstancedMesh(CGEO, canMat, NT); tower.castShadow = true; tower.frustumCulled = false; scene.add(tower);
+const TSLOTS = pyramidSlots([15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1], CR * 2.08 * 1.6, CH * 1.6);
+function drawTower(t, t0) {
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), s = new THREE.Vector3(1.6, 1.6, 1.6);
+  for (let i = 0; i < NT; i++) {
+    const d = (i / NT) * 1.4;
+    if (t0 == null || t - t0 - d <= 0) { m.makeScale(0, 0, 0); tower.setMatrixAt(i, m); continue; }
+    const k = spring(t - t0 - d, 1.8, 0.55), p = TSLOTS[i];
+    q.setFromEuler(new THREE.Euler(0, hash(i) * 6, 0)); v.set(-1.25 + p[0], p[1] + 1.5 * (1 - k), -1.2); m.compose(v, q, s); tower.setMatrixAt(i, m);
+  }
+  tower.instanceMatrix.needsUpdate = true;
+}
+// cubos de açúcar caindo num monte na mesa
+const NS = 200;
+const sugar = new THREE.InstancedMesh(new THREE.BoxGeometry(0.028, 0.028, 0.028), M(0xFFFFFF, { roughness: 0.9 }), NS); sugar.castShadow = true; sugar.frustumCulled = false; scene.add(sugar);
+const SUG = [TABLE_X + 0.5, TABLE_Y, TABLE_Z + 0.3];
+function drawSugar(t, t0, dur = 1.6) {
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), s = new THREE.Vector3(1, 1, 1);
+  for (let i = 0; i < NS; i++) {
+    const d = (i / NS) * dur;
+    if (t0 == null || t - t0 - d <= 0) { m.makeScale(0, 0, 0); sugar.setMatrixAt(i, m); continue; }
+    const u = clamp((t - t0 - d) / 0.35), y = i / NS, r = 0.2 * (1 - y) * Math.sqrt(hash(i + 3)), a = hash(i + 7) * 6.283;
+    q.setFromEuler(new THREE.Euler(hash(i) * 3, hash(i + 1) * 3, hash(i + 2) * 3));
+    v.set(SUG[0] + Math.cos(a) * r, SUG[1] + 0.014 + y * 0.2 + 0.8 * (1 - u * u), SUG[2] + Math.sin(a) * r); m.compose(v, q, s); sugar.setMatrixAt(i, m);
+  }
+  sugar.instanceMatrix.needsUpdate = true;
+}
+// ================= boneco (capacete + colete + bigode + barriga) =================
+const SKIN = 0xE3B08C;
+const guyMats = [];
+const GM = (c, e = {}) => { const m = M(c, { transparent: true, ...e }); guyMats.push(m); return m; };
+function person() {
+  const g = new THREE.Group(), P = {};
+  const body = new THREE.Group(); g.add(body); P.body = body;
+  for (const sx of [-1, 1]) { const leg = box(0.17, 0.86, 0.2, GM(0x2F3A56)); leg.position.set(sx * 0.11, 0.43, 0); g.add(leg); const sh = box(0.19, 0.1, 0.28, GM(0x3B2A20)); sh.position.set(sx * 0.11, 0.05, 0.04); g.add(sh); }
+  const torso = box(0.5, 0.66, 0.28, GM(0x3D7CC9)); torso.position.y = 1.19; body.add(torso);
+  const vest = box(0.52, 0.5, 0.3, GM(0xFF8A1E)); vest.position.y = 1.2; body.add(vest);
+  const stripe = box(0.53, 0.05, 0.31, GM(0xF4F4F4)); stripe.position.y = 1.12; body.add(stripe);
+  const belly = new THREE.Mesh(new THREE.SphereGeometry(0.2, 14, 10), GM(0x3D7CC9)); belly.castShadow = true; belly.position.set(0, 1.08, 0.06); belly.scale.set(1, 1, 0.55); body.add(belly); P.belly = belly;
+  for (const sx of [-1, 1]) {
+    const piv = new THREE.Group(); piv.position.set(sx * 0.32, 1.47, 0);
+    const arm = box(0.13, 0.62, 0.15, GM(0x3D7CC9)); arm.position.y = -0.31; piv.add(arm);
+    const hand = box(0.12, 0.12, 0.13, GM(SKIN)); hand.position.y = -0.66; piv.add(hand);
+    g.add(piv); P[sx < 0 ? "armL" : "armR"] = piv;
+  }
+  const head = new THREE.Group(); head.position.y = 1.68; g.add(head); P.head = head;
+  const skinMat = GM(SKIN); P.skinMat = skinMat;
+  const hd = new THREE.Mesh(new THREE.SphereGeometry(0.155, 14, 10), skinMat); hd.scale.set(1, 1.15, 1); hd.castShadow = true; head.add(hd);
+  for (const sx of [-1, 1]) { const e = box(0.035, 0.04, 0.02, GM(0x111111)); e.position.set(sx * 0.055, 0.03, 0.15); head.add(e); P[sx < 0 ? "eyeL" : "eyeR"] = e; }
+  const mouth = box(0.07, 0.02, 0.02, GM(0x7A2E2E)); mouth.position.set(0, -0.06, 0.15); head.add(mouth); P.mouth = mouth;
+  const mus = box(0.14, 0.03, 0.03, GM(0x3A2618)); mus.position.set(0, -0.025, 0.155); head.add(mus);
+  const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.175, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), GM(0xFFD21F)); helmet.position.y = 0.05; head.add(helmet);
+  const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.21, 0.025, 16), GM(0xFFD21F)); brim.position.set(0, 0.05, 0.03); head.add(brim);
+  const can = new THREE.Mesh(CGEO, GM(0xFFFFFF, { vertexColors: true, roughness: 0.35, metalness: 0.35 })); can.scale.setScalar(1.4); can.position.set(0, -0.8, 0.06); P.armR.add(can); P.can = can;
+  // copo d'água
+  const glass = cyl(0.045, 0.038, 0.13, 10, GM(0xBFE3FF, { opacity: 0.7, roughness: 0.2 })); glass.position.set(0, -0.76, 0.06); P.armR.add(glass); P.glass = glass;
+  // botão da calça
+  const btn = cyl(0.03, 0.03, 0.012, 10, GM(0x8A6A3A)); btn.rotation.x = Math.PI / 2; btn.position.set(0, 0.9, 0.12); g.add(btn); P.btn = btn;
+  g.userData.P = P; return g;
+}
+const guy = person(); guy.scale.setScalar(1.15); scene.add(guy);
+function pose(P, o) { P.armR.rotation.set(o.rx || 0, 0, o.rz ?? 0.05); P.armL.rotation.set(o.lx || 0, 0, o.lz ?? -0.05); P.head.rotation.set(o.hx || 0, o.hy || 0, o.hz || 0); }
+function setBelly(P, b) { P.belly.scale.set(b, b, 0.55 * b); P.belly.position.set(0, 1.08 - 0.03 * (b - 1), 0.06 + 0.11 * (b - 1)); }
+function setGhostBody(k) { guyMats.forEach(m => { m.opacity = lerp(1, 0.22, k); m.depthWrite = k < 0.5; }); }
+
+// órgãos (raio-x), coordenadas locais do boneco
+const OM = (c, e) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.5, emissive: e });
+const heart = new THREE.Group(); guy.add(heart);
+{ const hm = OM(0xE0383E, 0x601010); for (const sx of [-1, 1]) { const l = new THREE.Mesh(new THREE.SphereGeometry(0.055, 14, 10), hm); l.position.set(sx * 0.03, 0.02, 0); heart.add(l); }
+  const tip = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.11, 12), hm); tip.rotation.z = Math.PI; tip.position.y = -0.045; heart.add(tip); }
+heart.position.set(0.05, 1.3, 0.06);
+const stomach = new THREE.Mesh(new THREE.SphereGeometry(1, 18, 12), OM(0xF07A8A, 0x5A1020)); guy.add(stomach);
+const liquid = new THREE.Mesh(new THREE.SphereGeometry(1, 18, 12), new THREE.MeshStandardMaterial({ color: 0xE8F04A, transparent: true, opacity: 0.6, roughness: 0.3, depthWrite: false, emissive: 0x606000 })); guy.add(liquid);
+const R1 = 0.075; const rOf = L => R1 * Math.cbrt(L / 0.5);
+const kidneys = new THREE.Group(); guy.add(kidneys);
+for (const sx of [-1, 1]) { const k = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), OM(0xB0413E, 0x3A0808)); k.scale.set(0.05, 0.08, 0.045); k.position.set(sx * 0.13, 0.98, -0.06); kidneys.add(k); }
+const brain = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 2), new THREE.MeshStandardMaterial({ color: 0xF2A0B0, roughness: 0.6, emissive: 0x501020, flatShading: true }));
+brain.scale.set(0.1, 0.085, 0.11); guy.userData.P.head.add(brain); brain.position.set(0, 0.04, 0);
+const ORG = [heart, stomach, liquid, kidneys, brain];
+function organs(on) { ORG.forEach(o => o.visible = false); for (const o of on) o.visible = true; }
+
+// ================= ambulância =================
+const amb = new THREE.Group(); scene.add(amb); amb.visible = false;
+const ambLights = [];
+{ const body = box(1.7, 1.2, 3.2, M(0xF7F7F7)); body.position.y = 1.0; amb.add(body);
+  const cab = box(1.7, 0.9, 1.1, M(0xF7F7F7)); cab.position.set(0, 0.85, 2.1); amb.add(cab);
+  const win = box(1.6, 0.4, 0.05, M(0x7FB6D9)); win.position.set(0, 1.05, 2.66); amb.add(win);
+  const stripe = box(1.72, 0.18, 3.22, M(0xE0383E)); stripe.position.y = 0.85; amb.add(stripe);
+  const cross = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.7), new THREE.MeshBasicMaterial({ map: textTex(["+"], 256, 256, "#F7F7F7", "#E0383E", 260) })); cross.rotation.y = Math.PI / 2; cross.position.set(0.86, 1.25, -0.2); amb.add(cross);
+  for (const z of [-1.0, 1.0, 2.2]) for (const x of [-0.8, 0.8]) { const wh = cyl(0.3, 0.3, 0.2, 10, M(0x222222)); wh.rotation.z = Math.PI / 2; wh.position.set(x, 0.3, z > 2 ? 2.1 : z); amb.add(wh); }
+  for (const x of [-0.4, 0.4]) { const l = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.16, 0.25), new THREE.MeshBasicMaterial({ color: x < 0 ? 0xFF2A2A : 0x2A6BFF })); l.position.set(x, 1.68, 0.4); amb.add(l); ambLights.push(l); }
+}
+// cama de hospital + soro + monitor + máquina de hemodiálise
+const bed = new THREE.Group(); scene.add(bed); bed.visible = false;
+const drip = new THREE.Mesh(new THREE.SphereGeometry(0.015, 6, 4), new THREE.MeshBasicMaterial({ color: 0x9FD4FF }));
+const monCanvas = document.createElement("canvas"); monCanvas.width = 256; monCanvas.height = 160; const monTex = new THREE.CanvasTexture(monCanvas);
+const dialysis = new THREE.Group();
+{ const fr = box(1.0, 0.1, 2.2, M(0xC8CDD6)); fr.position.y = 0.6; bed.add(fr);
+  const mat = box(0.95, 0.15, 2.1, M(0xF4F4F4)); mat.position.y = 0.72; bed.add(mat);
+  const pil = box(0.6, 0.12, 0.35, M(0xFFFFFF)); pil.position.set(0, 0.85, -0.85); bed.add(pil);
+  for (const [x, z] of [[-0.45, -1], [0.45, -1], [-0.45, 1], [0.45, 1]]) { const l = box(0.06, 0.6, 0.06, M(0x9AA0A8)); l.position.set(x, 0.3, z); bed.add(l); }
+  const head = box(1.0, 0.7, 0.06, M(0xC8CDD6)); head.position.set(0, 0.95, -1.1); bed.add(head);
+  const pole = cyl(0.02, 0.02, 1.9, 6, M(0x9AA0A8)); pole.position.set(0.75, 0.95, -0.9); bed.add(pole);
+  const bagIV = box(0.18, 0.28, 0.06, new THREE.MeshStandardMaterial({ color: 0xDDEEFF, transparent: true, opacity: 0.85 })); bagIV.position.set(0.75, 1.75, -0.9); bed.add(bagIV);
+  const tube = cyl(0.006, 0.006, 1.0, 4, M(0xDDEEFF)); tube.position.set(0.55, 1.2, -0.6); tube.rotation.z = 0.5; bed.add(tube);
+  drip.position.set(0.75, 1.55, -0.9); bed.add(drip);
+  const mon = box(0.6, 0.42, 0.12, M(0x333A44)); mon.position.set(-0.8, 1.45, -0.95); bed.add(mon);
+  const ms = new THREE.Mesh(new THREE.PlaneGeometry(0.54, 0.34), new THREE.MeshBasicMaterial({ map: monTex })); ms.position.set(-0.8, 1.45, -0.885); bed.add(ms);
+  const stand = cyl(0.02, 0.02, 1.2, 6, M(0x9AA0A8)); stand.position.set(-0.8, 0.6, -0.95); bed.add(stand);
+  // hemodiálise
+  const mach = box(0.5, 1.3, 0.5, M(0xE8ECF2)); mach.position.set(0, 0.65, 0); dialysis.add(mach);
+  const scr = box(0.36, 0.26, 0.02, new THREE.MeshBasicMaterial({ color: 0x1E6FD9 })); scr.position.set(0, 1.08, 0.26); dialysis.add(scr);
+  const filt = cyl(0.05, 0.05, 0.4, 10, M(0xE0383E)); filt.position.set(0.2, 0.7, 0.3); dialysis.add(filt);
+  for (const dz of [0.15, 0.3]) { const tb = cyl(0.012, 0.012, 1.3, 5, M(0xC0242A)); tb.rotation.z = Math.PI / 2 - 0.25; tb.position.set(0.85, 0.95, dz - 0.1); dialysis.add(tb); }
+  dialysis.position.set(-1.6, 0, -0.2); bed.add(dialysis);
+}
+bed.position.set(0.3, 0, 0.3);
+function drawMonitor(t, bpm, irregular) {
+  const g = monCanvas.getContext("2d"); g.fillStyle = "#06261A"; g.fillRect(0, 0, 256, 160);
+  g.strokeStyle = "#3BFF8A"; g.lineWidth = 4; g.beginPath();
+  for (let x = 0; x < 256; x += 2) { const y = 90 - 50 * beat(t - (256 - x) / 256 * 2.5, bpm, irregular); x ? g.lineTo(x, y) : g.moveTo(x, y); } g.stroke();
+  g.fillStyle = "#3BFF8A"; g.font = "900 34px Inter, sans-serif"; g.fillText(String(Math.round(bpm)), 170, 36);
+  monTex.needsUpdate = true;
+}
+// forma de onda do eletrocardiograma
+function beat(t, bpm, irregular = 0) {
+  const per = 60 / bpm; let n = Math.floor(t / per); let ph = (t - n * per) / per;
+  if (irregular) { const j = (hash(n) - 0.5) * irregular; ph = clamp(ph + j); if (hash(n + 9) < irregular * 0.5) return 0.08 * Math.sin(ph * 40); }
+  const g = (c, w, h) => h * Math.exp(-Math.pow((ph - c) / w, 2));
+  return g(0.12, 0.03, 0.15) - g(0.2, 0.012, 0.18) + g(0.23, 0.012, 1.0) - g(0.26, 0.012, 0.3) + g(0.45, 0.05, 0.28);
+}
+// gotas de suor e respingos
+const NSW = 24;
+const sweat = new THREE.InstancedMesh(new THREE.SphereGeometry(0.018, 6, 4), new THREE.MeshStandardMaterial({ color: 0x9FD4FF, roughness: 0.1, transparent: true, opacity: 0.85 }), NSW); sweat.frustumCulled = false; scene.add(sweat);
+function drawSweat(t, on) {
+  const m = new THREE.Matrix4();
+  for (let i = 0; i < NSW; i++) {
+    if (!on) { m.makeScale(0, 0, 0); sweat.setMatrixAt(i, m); continue; }
+    const u = (t * 0.9 + hash(i)) % 1, a = hash(i + 5) * 6.283, h = guy.userData.P.head; const v = new THREE.Vector3(Math.cos(a) * 0.17, 0.05, Math.sin(a) * 0.17 + 0.03); h.localToWorld(v);
+    m.makeTranslation(v.x + Math.cos(a) * u * 0.1, v.y - u * 0.9, v.z + Math.sin(a) * u * 0.1); sweat.setMatrixAt(i, m);
+  }
+  sweat.instanceMatrix.needsUpdate = true;
+}
+const NSP = 40;
+const splash = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.05, 0), M(0xD6E23A, { roughness: 0.3 }), NSP); splash.frustumCulled = false; scene.add(splash);
+function drawSplash(t, t0, origin) {
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), s = new THREE.Vector3();
+  for (let i = 0; i < NSP; i++) {
+    const u = t0 == null ? -1 : t - t0 - (i % 10) * 0.04;
+    if (u < 0 || u > 1.3) { m.makeScale(0, 0, 0); splash.setMatrixAt(i, m); continue; }
+    const vx = (hash(i) - .5) * 1.0, vz = 1.2 + hash(i + 3) * 1.4, vy = 0.6 + hash(i + 6) * 1.2;
+    const y = Math.max(0.03, origin.y + vy * u - 4.9 * u * u);
+    v.set(origin.x + vx * u, y, origin.z + vz * u); s.setScalar(0.8 + hash(i + 9)); m.compose(v, q, s); splash.setMatrixAt(i, m);
+  }
+  splash.instanceMatrix.needsUpdate = true;
+}
+// ================= HUD =================
+const out = document.getElementById("out"), ctx = out.getContext("2d");
+const KEY = new Set(["quarenta", "latas", "energético", "tarde", "oitava", "tremer", "olho", "piscar", "oitenta", "miligramas", "cafeína", "três", "mil", "duzentos", "oito", "limite", "dez", "litros", "quilo", "açúcar", "cubinhos", "sangue", "trinta", "minutos", "coração", "dispara", "cento", "cinquenta", "suor", "frio", "tremedeira", "vômito", "duas", "horas", "ritmo", "convulsão", "ambulância", "pronto-socorro", "dois", "dias", "hospital", "carvão", "ativado", "soro", "monitor", "graves", "hemodiálise", "semana", "normal", "sono", "bagunçado", "cansaço", "moído", "doido", "fatal", "cem", "barriga", "desiste", "sério", "tente", "próxima", "experiência", "comenta"]);
+function shadowText(on) { ctx.shadowColor = on ? "rgba(0,0,0,.5)" : "transparent"; ctx.shadowBlur = on ? 14 : 0; ctx.shadowOffsetY = on ? 2 : 0; }
+const CAPS = (() => {
+  const out = []; let cur = [];
+  const flush = () => { if (cur.length) { out.push({ words: cur.map(w => w.w), s: cur[0].s, e: cur[cur.length - 1].e }); cur = []; } };
+  TL.words.forEach((w, i) => { cur.push(w); const next = TL.words[i + 1]; if (cur.length >= 3 || /[.,?!:…]$/.test(w.w) || !next || next.seg !== w.seg || next.s - w.e > 0.35) flush(); });
+  for (let i = 0; i < out.length; i++) out[i].until = i + 1 < out.length ? Math.min(out[i + 1].s, out[i].e + 0.6) : out[i].e + 0.6;
+  return out;
+})();
+function captions(t) {
+  const c = CAPS.find(c => t >= c.s - 0.05 && t < c.until); if (!c) return;
+  const pop = spring(t - c.s + 0.05, 2.4, 0.55);
+  ctx.save(); ctx.translate(W / 2, 1400); ctx.scale(0.85 + 0.15 * pop, 0.85 + 0.15 * pop);
+  ctx.font = '900 92px "Inter"'; ctx.textBaseline = "middle"; ctx.lineJoin = "round";
+  const words = c.words.map(w => w.toUpperCase()), sp = 26, ws = words.map(w => ctx.measureText(w).width);
+  let total = ws.reduce((a, b) => a + b, 0) + sp * (words.length - 1), scale = Math.min(1, 980 / total);
+  ctx.scale(scale, scale); let x = -total / 2;
+  words.forEach((w, i) => {
+    const raw = c.words[i].toLowerCase().replace(/[^a-zà-ú0-9-]/g, "");
+    ctx.lineWidth = 16; ctx.strokeStyle = "#111"; ctx.strokeText(w, x, 0);
+    ctx.fillStyle = KEY.has(raw) ? "#FFD21F" : "#FFFFFF"; ctx.fillText(w, x, 0); x += ws[i] + sp;
+  });
+  ctx.restore();
+}
+function tag(text, x, y, a, color = "#FFD21F", size = 40) {
+  if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha = clamp(a); ctx.font = `900 ${size}px "Inter"`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.lineJoin = "round";
+  const s = 0.6 + 0.4 * clamp(a); ctx.translate(Math.max(60, Math.min(W - 60, x)), y); ctx.scale(s, s);
+  ctx.lineWidth = Math.max(10, size / 7); ctx.strokeStyle = "#111"; ctx.strokeText(text, 0, 0); ctx.fillStyle = color; ctx.fillText(text, 0, 0); ctx.restore();
+}
+function pill(text, x, y, a, ok) {
+  if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha = clamp(a); ctx.font = '800 34px "Inter"'; const w = ctx.measureText(text).width + 110;
+  ctx.fillStyle = "rgba(255,255,255,.95)"; ctx.beginPath(); ctx.roundRect(x - w / 2, y - 34, w, 68, 34); ctx.fill();
+  ctx.fillStyle = ok ? "#1E9E52" : "#E0383E"; ctx.beginPath(); ctx.arc(x - w / 2 + 38, y, 18, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#222"; ctx.textBaseline = "middle"; ctx.fillText(text, x - w / 2 + 70, y + 1);
+  ctx.strokeStyle = "#fff"; ctx.lineWidth = 6; ctx.beginPath();
+  if (ok) { ctx.moveTo(x - w / 2 + 29, y); ctx.lineTo(x - w / 2 + 36, y + 8); ctx.lineTo(x - w / 2 + 48, y - 8); } else { ctx.moveTo(x - w / 2 + 31, y - 7); ctx.lineTo(x - w / 2 + 45, y + 7); ctx.moveTo(x - w / 2 + 45, y - 7); ctx.lineTo(x - w / 2 + 31, y + 7); }
+  ctx.stroke(); ctx.restore();
+}
+function counter(label, value, sub, a, color = "#fff") {
+  if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha = clamp(a); shadowText(true); ctx.fillStyle = "#fff";
+  ctx.font = '800 34px "Inter"'; ctx.letterSpacing = "5px"; ctx.fillText(label, 64, 330); ctx.letterSpacing = "0px";
+  ctx.font = '900 118px "Inter"'; ctx.lineJoin = "round"; ctx.lineWidth = 10; ctx.strokeStyle = "rgba(0,0,0,.55)"; ctx.strokeText(value, 58, 450); ctx.fillStyle = color; ctx.fillText(value, 58, 450);
+  ctx.fillStyle = "#fff"; ctx.font = '800 28px "Inter"'; ctx.letterSpacing = "3px"; ctx.fillText(sub, 64, 500); ctx.restore();
+}
+// cartão de dado com fonte (canto direito)
+function card(title, value, src, a, y = 600) {
+  if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha = clamp(a); const x = W - 64 - 400 + 30 * (1 - easeOut(a)), w = 400, h = 190;
+  ctx.fillStyle = "rgba(255,255,255,.96)"; ctx.beginPath(); ctx.roundRect(x, y, w, h, 22); ctx.fill();
+  ctx.fillStyle = "#1E6FD9"; ctx.beginPath(); ctx.roundRect(x, y, w, 48, [22, 22, 0, 0]); ctx.fill();
+  ctx.fillStyle = "#fff"; ctx.font = '800 24px "Inter"'; ctx.letterSpacing = "3px"; ctx.fillText(title, x + 22, y + 33); ctx.letterSpacing = "0px";
+  ctx.fillStyle = "#222"; ctx.font = '900 62px "Inter"'; ctx.fillText(value, x + 22, y + 118);
+  ctx.fillStyle = "#666"; ctx.font = '700 22px "Inter"'; ctx.fillText(src, x + 22, y + 166); ctx.restore();
+}
+function stamp(text, a, color = "#E0383E") {
+  if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha = clamp(a); ctx.translate(W - 60, 290); const s = 0.7 + 0.3 * clamp(a); ctx.scale(s, s);
+  ctx.font = '900 44px "Inter"'; ctx.textAlign = "right"; ctx.textBaseline = "middle"; const w = ctx.measureText(text).width + 50;
+  ctx.fillStyle = color; ctx.beginPath(); ctx.roundRect(-w, -36, w, 72, 18); ctx.fill();
+  ctx.fillStyle = "#fff"; ctx.fillText(text, -25, 3); ctx.restore();
+}
+function bar(done, total, a) {
+  if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha = clamp(a); const x0 = 64, y0 = 540, w = 600, h = 30;
+  ctx.fillStyle = "rgba(0,0,0,.45)"; ctx.beginPath(); ctx.roundRect(x0, y0, w, h, 15); ctx.fill();
+  ctx.fillStyle = "#FFD21F"; ctx.beginPath(); ctx.roundRect(x0, y0, Math.max(30, w * done / total), h, 15); ctx.fill(); ctx.restore();
+}
+// 11 dias de comida (calendário)
+function days(k, a) {
+  if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha = clamp(a); const n = 11, bw = 82, gap = 6, x0 = (W - (n * bw + (n - 1) * gap)) / 2, y0 = 600;
+  for (let i = 0; i < n; i++) {
+    const on = clamp(k * n - i), x = x0 + i * (bw + gap), dy = 20 * (1 - easeOut(clamp(k * n - i + 0.5)));
+    ctx.fillStyle = "rgba(255,255,255,.95)"; ctx.beginPath(); ctx.roundRect(x, y0 + dy, bw, 112, 14); ctx.fill();
+    ctx.fillStyle = "#E0383E"; ctx.beginPath(); ctx.roundRect(x, y0 + dy, bw, 30, [14, 14, 0, 0]); ctx.fill();
+    ctx.fillStyle = "#fff"; ctx.font = '800 18px "Inter"'; ctx.textAlign = "center"; ctx.fillText("DIA", x + bw / 2, y0 + dy + 22);
+    ctx.fillStyle = "#222"; ctx.font = '900 50px "Inter"'; ctx.fillText(String(i + 1), x + bw / 2, y0 + dy + 92);
+    if (on > 0) { ctx.globalAlpha = clamp(a) * on; ctx.font = '900 56px "Inter"'; ctx.fillText("🍔", x + bw / 2, y0 + dy + 92); ctx.globalAlpha = clamp(a); }
+  }
+  ctx.restore();
+}
+// rótulo com linha que acende quando o órgão é citado (regra @nickoshuo)
+function organLabel(text, world, lx, ly, on, a) {
+  if (a <= 0) return;
+  const q = project(world);
+  ctx.save(); ctx.globalAlpha = clamp(a) * (on ? 1 : 0.4);
+  ctx.strokeStyle = on ? "#FFD21F" : "rgba(255,255,255,.7)"; ctx.lineWidth = on ? 6 : 4; ctx.setLineDash(on ? [] : [12, 10]);
+  ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(q[0], q[1]); ctx.stroke(); ctx.setLineDash([]);
+  ctx.fillStyle = on ? "#FFD21F" : "rgba(255,255,255,.7)"; ctx.beginPath(); ctx.arc(q[0], q[1], on ? 12 : 8, 0, Math.PI * 2); ctx.fill();
+  ctx.font = '900 44px "Inter"'; ctx.textAlign = lx < W / 2 ? "right" : "left"; ctx.textBaseline = "middle"; ctx.lineJoin = "round";
+  const tx = lx + (lx < W / 2 ? -14 : 14);
+  ctx.lineWidth = 10; ctx.strokeStyle = "#111"; ctx.strokeText(text, tx, ly); ctx.fillStyle = on ? "#FFD21F" : "#DDDDDD"; ctx.fillText(text, tx, ly);
+  ctx.restore();
+}
+function project(v, cam = camera) { const p = new THREE.Vector3(...v).project(cam); return [(p.x + 1) / 2 * W, (1 - p.y) / 2 * H, p.z]; }
+const wpos = obj => { const v = new THREE.Vector3(); obj.getWorldPosition(v); return [v.x, v.y, v.z]; };
+function handle() { ctx.save(); ctx.globalAlpha = 0.9; shadowText(true); ctx.fillStyle = "#fff"; ctx.font = '800 30px "Inter"'; ctx.letterSpacing = "2px"; ctx.textAlign = "right"; ctx.fillText("@to.scale8", W - 56, 210); ctx.restore(); }
+function serie(t) {
+  ctx.save(); shadowText(true); ctx.fillStyle = "rgba(255,255,255,.92)"; ctx.font = '800 28px "Inter"'; ctx.letterSpacing = "4px"; ctx.fillText("E SE...?  ·  EP 11  ·  COMIDA", 64, 210); ctx.restore();
+  ctx.save(); ctx.fillStyle = "rgba(0,0,0,.35)"; ctx.fillRect(0, 0, W, 10); ctx.fillStyle = "#FFD21F"; ctx.fillRect(0, 0, W * clamp(t / DURATION), 10); ctx.restore();
+}
+
+// linha do tempo do corpo (marcos)
+const MARKS = [["minutos", "30 MIN"], ["horas", "2 HORAS"], ["dias", "2 DIAS"], ["semana", "1 SEMANA"]];
+function timeline(segId, a) {
+  if (a <= 0) return;
+  const idx = MARKS.findIndex(m => m[0] === segId); if (idx < 0) return;
+  ctx.save(); ctx.globalAlpha = clamp(a); const x0 = 110, x1 = W - 110, y = 1640;
+  ctx.strokeStyle = "rgba(255,255,255,.55)"; ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke();
+  MARKS.forEach((m, i) => {
+    const x = lerp(x0, x1, i / 3), cur = i === idx, past = i < idx;
+    ctx.fillStyle = cur ? "#FFD21F" : past ? "#FFFFFF" : "rgba(255,255,255,.4)"; ctx.beginPath(); ctx.arc(x, y, cur ? 18 : 11, 0, Math.PI * 2); ctx.fill();
+    ctx.font = `900 ${cur ? 36 : 28}px "Inter"`; ctx.textAlign = "center"; ctx.lineJoin = "round"; ctx.lineWidth = 8; ctx.strokeStyle = "#111";
+    ctx.strokeText(m[1], x, y + 56); ctx.fillText(m[1], x, y + 56);
+  });
+  ctx.restore();
+}
+// eletrocardiograma no HUD (o "contador" do coração)
+function ecg(t, bpm, irr, a, y0 = 560) {
+  if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha = clamp(a); const x0 = 64, w = W - 128, h = 170;
+  ctx.fillStyle = "rgba(4,30,18,.82)"; ctx.beginPath(); ctx.roundRect(x0, y0, w, h, 20); ctx.fill();
+  ctx.strokeStyle = "rgba(59,255,138,.15)"; ctx.lineWidth = 2; for (let x = x0 + 40; x < x0 + w; x += 40) { ctx.beginPath(); ctx.moveTo(x, y0); ctx.lineTo(x, y0 + h); ctx.stroke(); }
+  const col = bpm > 110 || irr ? "#FF5A4E" : "#3BFF8A";
+  ctx.strokeStyle = col; ctx.lineWidth = 6; ctx.lineJoin = "round"; ctx.beginPath();
+  const span = 3.0, px = w - 250;
+  for (let x = 0; x <= px; x += 3) { const y = y0 + 120 - 95 * beat(t - (px - x) / px * span, bpm, irr); x ? ctx.lineTo(x0 + 10 + x, y) : ctx.moveTo(x0 + 10 + x, y); }
+  ctx.stroke();
+  ctx.fillStyle = col; ctx.font = '900 88px "Inter"'; ctx.textAlign = "right"; ctx.fillText(String(Math.round(bpm)), x0 + w - 24, y0 + 100);
+  ctx.font = '800 26px "Inter"'; ctx.fillText(irr ? "FORA DO RITMO" : "BATIMENTOS/MIN", x0 + w - 24, y0 + 145);
+  ctx.restore();
+}
+// 8 blocos = 8 vezes o limite diário
+function blocks(k, a, y0 = 960) {
+  if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha = clamp(a); const n = 8, bw = 104, gap = 10, x0 = (W - (n * bw + (n - 1) * gap)) / 2;
+  for (let i = 0; i < n; i++) {
+    const on = easeOut(clamp(k * n - i)), x = x0 + i * (bw + gap);
+    ctx.fillStyle = "rgba(0,0,0,.5)"; ctx.beginPath(); ctx.roundRect(x, y0, bw, 110, 14); ctx.fill();
+    if (on > 0) { ctx.fillStyle = i === 0 ? "#3BFF8A" : "#FF5A4E"; ctx.beginPath(); ctx.roundRect(x, y0 + 110 * (1 - on), bw, 110 * on, 14); ctx.fill(); }
+    ctx.fillStyle = "#fff"; ctx.font = '900 30px "Inter"'; ctx.textAlign = "center"; ctx.fillText("400", x + bw / 2, y0 + 62); ctx.font = '800 20px "Inter"'; ctx.fillText("mg", x + bw / 2, y0 + 88);
+  }
+  ctx.fillStyle = "#fff"; ctx.font = '900 40px "Inter"'; ctx.textAlign = "center"; ctx.lineJoin = "round"; ctx.lineWidth = 10; ctx.strokeStyle = "#111";
+  ctx.strokeText("1 LIMITE DIÁRIO = 1 BLOCO", W / 2, y0 + 160); ctx.fillText("1 LIMITE DIÁRIO = 1 BLOCO", W / 2, y0 + 160);
+  ctx.restore();
+}
+
+// ================= câmera =================
+// ================= câmera =================
+function look(a, b, k, cam = camera) { const p = a.p.map((v, i) => lerp(v, b.p[i], k)), q = a.q.map((v, i) => lerp(v, b.q[i], k)); cam.position.set(...p); cam.lookAt(...q); }
+const S = (p, q) => ({ p, q });
+const CUTS = (() => {
+  const c = TL.segs.map(s => s.start);
+  TL.words.forEach((w, i) => { const p = TL.words[i - 1]; if (p && p.seg === w.seg && /[.?!…:]$/.test(p.w)) c.push(w.s - 0.12); });
+  c.sort((a, b) => a - b);
+  const out = [], ends = [...c.slice(1), TL.total];
+  c.forEach((x, i) => { out.push(x); const len = ends[i] - x; if (len > 4.6) { const n = Math.ceil(len / 3.6); for (let k = 1; k < n; k++) out.push(x + len * k / n); } });
+  return out;
+})();
+function cam(t, t0, t1, shots, c = camera, sh = 0) {
+  const cs = CUTS.filter(x => x > t0 + 0.6 && x < t1 - 0.6);
+  let i = 0, s0 = t0, s1 = t1;
+  for (const x of cs) { if (t >= x) { i++; s0 = x; } else { s1 = x; break; } }
+  const [A, B] = shots[i % shots.length], u = prog(t, s0, s1);
+  const k = 0.55 * u + 0.45 * (1 - Math.cos(Math.PI * u)) / 2;
+  look(sh ? S(A.p.map((v, j) => j === 0 ? v + sh : v), A.q) : A, sh ? S(B.p.map((v, j) => j === 0 ? v + sh : v), B.q) : B, k, c);
+  return i;
+}
+const GX = 0.45;
+const HEARTW = () => wpos(heart);
+
+// ================= seek =================
+window.seek = function (t) {
+  const seg = TL.segs.find(s => t >= s.start && t < s.end) || TL.segs[TL.segs.length - 1];
+  const lt = t - seg.start, P = guy.userData.P;
+  guy.position.set(GX, 0, 0.6); guy.rotation.set(0, 0, 0); guy.scale.setScalar(1.15); pose(P, { rx: -0.3, rz: 0.1 }); P.mouth.scale.set(1, 1, 1);
+  P.can.visible = true; P.glass.visible = false; P.btn.visible = false; setBelly(P, 1); setGhostBody(0); organs([]); P.skinMat.color.setHex(SKIN);
+  P.eyeL.scale.set(1, 1, 1); P.eyeR.scale.set(1, 1, 1);
+  amb.visible = false; bed.visible = false; table.visible = true; dialysis.visible = false;
+  let gone = 0, cansOn = true, crushedN = 0, sugarT0 = null, towerT0 = null, sweatOn = false;
+  drawSplash(t, null, new THREE.Vector3());
+  const hud = [], labels = [];
+  const drink = (k = 1) => { const s = Math.sin(t * 6); pose(P, { rx: -2.3 + 0.2 * s * k, rz: -0.45, lx: -0.3, lz: -0.2, hx: -0.3 }); P.mouth.scale.set(1.2, 2 + s, 1); };
+
+  if (seg.id === "hook") {
+    const tN = wordTime("hook", "não") ?? seg.start + 3, tS = wordTime("hook", "são") ?? seg.end - 2.5;
+    pose(P, { rx: -1.3 + 0.1 * Math.sin(t * 3), rz: 0.15, lx: -0.3, lz: -0.5 * Math.abs(Math.sin(t * 2)), hy: 0.25 * Math.sin(t * 1.3) }); P.mouth.scale.set(1.2, 2.2, 1);
+    if (t < 0.75) {
+      const u = prog(t, 0, 0.42); guy.position.x = lerp(GX + 0.9, GX, easeOut(u)); guy.position.y = Math.max(0, 0.6 * Math.sin(Math.PI * u));
+      const sq = t < 0.42 ? 1 + 0.12 * Math.sin(Math.PI * u) : 1 - 0.22 * Math.exp(-(t - 0.42) * 9) * Math.cos((t - 0.42) * 22);
+      guy.scale.set(1.15 / Math.sqrt(sq), 1.15 * sq, 1.15 / Math.sqrt(sq));
+    }
+    if (t > tS) { pose(P, { rx: -0.4, rz: 0.2, lx: -1.6, lz: 0.6, hy: 0.6 }); P.mouth.scale.set(1.4, 3, 1); }
+    cam(t, seg.start, seg.end, [[S([0.2, 2.5, 7.2], [-0.5, 1.35, 0]), S([-0.1, 2.3, 6.2], [-0.6, 1.35, 0.1])], [S([2.6, 1.4, 4.4], [-1.2, 1.25, 0]), S([2.0, 1.5, 5.0], [-1.2, 1.25, 0])], [S([-0.9, 1.5, 3.2], [-1.65, 1.1, 0.1]), S([-1.3, 1.7, 3.6], [-1.65, 1.1, 0.1])]]);
+    if (t > tS) hud.push(["counter", "40 LATAS", "10 LITROS", "DE ENERGÉTICO NUMA TARDE SÓ", clamp((t - tS) / 0.3), "#FFD21F"]);
+  } else if (seg.id === "erro") {
+    const tO = wordTime("erro", "oitava") ?? seg.start + 0.5, tT = wordTime("erro", "tremer") ?? seg.start + 2, tOl = wordTime("erro", "olho") ?? seg.start + 3.5;
+    gone = Math.round(8 * easeOut(prog(t, seg.start, tO + 0.5))); crushedN = gone;
+    setBelly(P, 1 + 0.35 * gone / 8);
+    if (t < tT - 0.12) { drink(); cam(t, seg.start, tT - 0.12, [[S([2.2, 1.9, 4.6], [GX - 0.3, 1.3, 0.5]), S([1.9, 1.8, 4.1], [GX - 0.3, 1.3, 0.5])]]); }
+    else if (t < tOl - 0.12) {
+      const j = Math.sin(t * 55) * 0.12; pose(P, { rx: -1.1 + j, rz: 0.15 + j * 0.5, lx: -0.2, lz: -0.2, hx: 0.25 }); P.eyeL.scale.set(1.2, 1.4, 1); P.eyeR.scale.set(1.2, 1.4, 1);
+      const hw = new THREE.Vector3(); P.can.getWorldPosition(hw);
+      look(S([hw.x + 0.35, hw.y + 0.25, hw.z + 1.3], [hw.x, hw.y + 0.1, hw.z]), S([hw.x + 0.25, hw.y + 0.2, hw.z + 1.05], [hw.x, hw.y + 0.1, hw.z]), easeInOut(prog(t, tT - 0.12, tOl - 0.12)));
+    } else {
+      pose(P, { rx: -0.3, rz: 0.15, lx: -0.2, lz: -0.2 }); P.eyeL.scale.set(1.1, Math.sin(t * 20) > 0.2 ? 0.12 : 1.1, 1); P.mouth.scale.set(1.6, 1, 1);
+      const hd = wpos(P.head);
+      look(S([hd[0] + 0.25, hd[1] + 0.05, hd[2] + 1.25], [hd[0], hd[1], hd[2]]), S([hd[0] + 0.15, hd[1] + 0.03, hd[2] + 1.0], [hd[0], hd[1], hd[2]]), easeInOut(prog(t, tOl - 0.12, seg.end)));
+    }
+    hud.push(["counter", "LATAS", `${gone}/40`, t > tOl ? "E O OLHO TREMENDO" : t > tT ? "E A MÃO JÁ TREME" : "AINDA FALTAM MUITAS", clamp(lt / 0.3), "#FFD21F"]);
+    hud.push(["bar", gone, 40, clamp(lt / 0.3)]);
+  } else if (seg.id === "conta") {
+    const tC = wordTime("conta", "cada") ?? seg.start + 0.8, tQ = wordTime("conta", "quarenta") ?? seg.start + 4, tO = wordTime("conta", "oito") ?? seg.end - 3;
+    gone = 8; crushedN = 8; P.can.visible = false; setBelly(P, 1.35);
+    pose(P, { rx: -0.3, rz: 0.3, lx: -1.2, lz: 0.5, hy: 0.5 });
+    if (t < tQ - 0.12) cam(t, seg.start, tQ - 0.12, [[S([-1.0, 1.35, 2.1], [-1.65, 1.05, 0.1]), S([-1.25, 1.3, 1.85], [-1.7, 1.05, 0.1])], [S([-2.4, 1.6, 2.0], [-1.65, 1.0, 0.1]), S([-2.2, 1.5, 1.8], [-1.65, 1.0, 0.1])]]);
+    else if (t < tO - 0.12) cam(t, tQ - 0.12, tO - 0.12, [[S([0.0, 2.0, 4.2], [-1.2, 1.05, 0.1]), S([-0.3, 1.9, 3.7], [-1.2, 1.05, 0.1])], [S([-1.6, 2.6, 3.4], [-1.6, 1.05, 0.1]), S([-1.6, 2.4, 3.0], [-1.6, 1.05, 0.1])]]);
+    else cam(t, tO - 0.12, seg.end, [[S([GX + 1.0, 1.4, 3.6], [GX - 0.6, 1.6, 0.4]), S([GX + 0.8, 1.45, 3.2], [GX - 0.6, 1.6, 0.4])], [S([-0.6, 1.1, 4.4], [-0.6, 1.5, 0.3]), S([-0.4, 1.1, 4.0], [-0.6, 1.5, 0.3])]]);
+    const mg = t < tQ ? 80 : Math.round(lerp(80, 3200, easeOut(prog(t, tQ, tQ + 1.3))) / 10) * 10;
+    if (t > tC - 0.1) hud.push(["counter", t < tQ ? "CADA LATA (250 ml)" : "40 LATAS", "~" + mg.toLocaleString("pt-BR") + " mg", t > tO ? "= 8× O LIMITE DIÁRIO" : "DE CAFEÍNA", clamp((t - tC + 0.1) / 0.3), t > tO ? "#FF5A4E" : "#FFD21F"]);
+    if (t > tO - 0.1) { hud.push(["card", "LIMITE POR DIA", "400 mg", "FDA (EUA) · ADULTO", clamp((t - tO) / 0.3), 600]); hud.push(["blocks", prog(t, tO, tO + 1.2), clamp((t - tO + 0.1) / 0.3)]); }
+  } else if (seg.id === "acucar") {
+    const tD = wordTime("acucar", "dez") ?? seg.start + 1.5, tQ = wordTime("acucar", "quilo") ?? seg.start + 3, tDu = wordTime("acucar", "duzentos") ?? seg.end - 2.5, tSa = wordTime("acucar", "sangue") ?? seg.end - 1;
+    gone = 8; crushedN = 8; sugarT0 = tQ - 0.1;
+    const b = t < tD ? 1.35 : 1.35 + 0.5 * spring(t - tD, 1.3, 0.4); setBelly(P, b + 0.04 * Math.sin(t * 9));
+    if (t < tQ - 0.12) { drink(0.6); cam(t, seg.start, tQ - 0.12, [[S([GX + 1.6, 1.5, 3.4], [GX, 1.25, 0.6]), S([GX + 1.3, 1.45, 3.0], [GX, 1.25, 0.6])], [S([GX - 0.9, 1.6, 3.2], [GX, 1.2, 0.6]), S([GX - 0.6, 1.5, 2.8], [GX, 1.2, 0.6])]]); }
+    else { P.can.visible = false; pose(P, { rx: -0.3, rz: 0.3, lx: -1.0, lz: 0.4, hy: 0.6, hx: 0.3 }); P.eyeL.scale.set(1.2, 1.5, 1); P.eyeR.scale.set(1.2, 1.5, 1); P.mouth.scale.set(1.3, 2.6, 1);
+      cam(t, tQ - 0.12, seg.end, [[S([-0.55, 1.3, 1.9], [-1.05, 0.88, 0.5]), S([-0.7, 1.25, 1.65], [-1.05, 0.88, 0.5])], [S([0.1, 1.6, 2.4], [-1.0, 0.95, 0.4]), S([-0.15, 1.55, 2.1], [-1.0, 0.95, 0.4])], [S([-1.6, 1.4, 1.9], [-1.1, 0.9, 0.5]), S([-1.75, 1.35, 1.7], [-1.1, 0.9, 0.5])]]); }
+    if (t > tD - 0.1 && t < tQ - 0.1) hud.push(["counter", "LÍQUIDO", "10 L", "QUASE 3× O QUE CABE NO ESTÔMAGO", clamp((t - tD + 0.1) / 0.3), "#9FD4FF"]);
+    if (t > tQ - 0.1) hud.push(["counter", "AÇÚCAR", "~1,1 kg", "~27 g EM CADA LATA × 40", clamp((t - tQ + 0.1) / 0.3), "#FFD21F"]);
+    if (t > tSa - 0.1) hud.push(["pill", "DIRETO PRO SANGUE", 540, 640, clamp((t - tSa) / 0.3), false]);
+  } else if (seg.id === "minutos") {
+    const tC = wordTime("minutos", "cafeína") ?? seg.start + 1.5, tDi = wordTime("minutos", "dispara") ?? seg.start + 3, tCe = wordTime("minutos", "cento") ?? seg.start + 4.5, tB = wordTime("minutos", "bate") ?? seg.end - 3, tV = wordTime("minutos", "vômito") ?? seg.end - 1;
+    gone = 40; crushedN = 40; P.can.visible = false; setBelly(P, 1.85);
+    const bpm = t < tDi ? 80 : lerp(80, 155, easeOut(prog(t, tDi, tCe + 1.2)));
+    if (t < tB - 0.12) {
+      setGhostBody(easeInOut(prog(t, seg.start, seg.start + 0.5))); organs([heart]);
+      const pulse = 1 + 0.35 * Math.max(0, beat(t, bpm)); heart.scale.setScalar(pulse * 1.15);
+      pose(P, { rz: 0.15, lz: -0.15 });
+      cam(t, seg.start, tB - 0.12, [[S([GX + 0.3, 1.55, 3.1], [GX, 1.4, 0.6]), S([GX + 0.15, 1.5, 2.6], [GX, 1.42, 0.6])], [S([GX - 1.0, 1.7, 3.0], [GX, 1.4, 0.6]), S([GX - 0.7, 1.6, 2.6], [GX, 1.4, 0.6])], [S([GX + 1.0, 1.3, 2.8], [GX, 1.45, 0.6]), S([GX + 0.8, 1.35, 2.5], [GX, 1.45, 0.6])]]);
+      labels.push(["CORAÇÃO", HEARTW, 260, 1120, t > tDi - 0.1, clamp((t - seg.start) / 0.3)]);
+      hud.push(["ecg", bpm, 0, clamp((t - tC + 0.2) / 0.3)]);
+    } else {
+      sweatOn = true; const jit = Math.sin(t * 50) * 0.02; guy.position.x += jit;
+      P.skinMat.color.lerpColors(new THREE.Color(SKIN), new THREE.Color(0xB8CC8E), prog(t, tB, tV));
+      pose(P, { rx: -0.5 + jit * 5, rz: 0.6, lx: -0.5 - jit * 5, lz: -0.6 }); P.mouth.scale.set(1.3, 2 + Math.abs(Math.sin(t * 6)), 1);
+      let sh = 0;
+      if (t > tV) { const f = easeOut(prog(t, tV - 0.1, tV + 0.3)); guy.rotation.x = 0.55 * f; pose(P, { rx: -0.4, rz: 0.3, lx: -0.4, lz: -0.3, hx: 0.5 * f }); P.mouth.scale.set(2, 4, 1); const mw = new THREE.Vector3(); P.mouth.getWorldPosition(mw); drawSplash(t, tV + 0.05, mw); sh = t < tV + 0.5 ? Math.sin(t * 80) * 0.04 : 0; }
+      cam(t, tB - 0.12, seg.end, [[S([GX + 0.5, 2.2, 4.6], [GX, 1.5, 0.6]), S([GX + 0.35, 2.05, 4.1], [GX, 1.5, 0.6])], [S([GX + 2.2, 1.5, 4.0], [GX, 1.4, 0.8]), S([GX + 1.8, 1.6, 4.6], [GX, 1.4, 0.9])]], camera, sh);
+      hud.push(["pill", "SUOR FRIO", 270, 640, clamp((t - tB) / 0.3), false]);
+      hud.push(["pill", "TREMEDEIRA", 270, 730, clamp((t - (wordTime("minutos", "tremedeira") ?? tB + 0.8)) / 0.3), false]);
+      hud.push(["pill", "VÔMITO", 270, 820, clamp((t - tV) / 0.3), false]);
+    }
+    hud.push(["stamp", "30 MIN", clamp(spring(lt, 1.6, 0.6))]);
+  } else if (seg.id === "horas") {
+    const tR = wordTime("horas", "ritmo") ?? seg.start + 2, tCo = wordTime("horas", "convulsão") ?? seg.start + 4, tP = wordTime("horas", "pode") ?? tCo - 1, tAm = wordTime("horas", "ambulância") ?? seg.end - 2;
+    gone = 40; crushedN = 40; P.can.visible = false; setBelly(P, 1.8); P.skinMat.color.setHex(0xB8CC8E);
+    if (t < tP - 0.12) {
+      setGhostBody(1); organs([heart]); const irr = t > tR - 0.3 ? 0.55 : 0.25;
+      heart.scale.setScalar(1.15 * (1 + 0.35 * Math.max(0, beat(t, 150, irr))));
+      pose(P, { rz: 0.15, lz: -0.15, hz: 0.1 * Math.sin(t * 3) });
+      cam(t, seg.start, tP - 0.12, [[S([GX - 0.2, 1.5, 2.8], [GX, 1.4, 0.6]), S([GX - 0.05, 1.5, 2.45], [GX, 1.42, 0.6])], [S([GX + 0.9, 1.75, 3.0], [GX, 1.4, 0.6]), S([GX + 0.7, 1.7, 2.6], [GX, 1.4, 0.6])]]);
+      labels.push(["CORAÇÃO", HEARTW, 260, 1120, true, clamp(lt / 0.3)]);
+      hud.push(["ecg", 150, irr, clamp(lt / 0.3)]);
+      hud.push(["pill", "ARRITMIA", 540, 800, clamp((t - tR) / 0.3), false]);
+    } else if (t < tAm - 0.3) {
+      // caído no chão, tremendo; cérebro aceso
+      setGhostBody(0.55); organs([brain]); const sh = Math.sin(t * 45) * 0.04;
+      guy.rotation.set(-1.5, 0.4, sh); guy.position.set(GX - 0.4, 0.22, 1.2); pose(P, { rz: 1.2 + sh * 4, lz: -1.2 - sh * 4, hy: sh * 3 }); P.mouth.scale.set(1.2, 1.5, 1);
+      brain.material.emissive.setHex(Math.floor(t * 8) % 2 ? 0xFF3050 : 0x501020);
+      cam(t, tP - 0.12, tAm - 0.3, [[S([1.9, 1.9, 2.0], [-0.05, 0.3, 0.35]), S([1.6, 1.7, 1.8], [-0.05, 0.3, 0.35])], [S([0.2, 2.6, 2.9], [-0.1, 0.3, 0.2]), S([0.1, 2.3, 2.5], [-0.1, 0.3, 0.2])]]);
+      labels.push(["CÉREBRO", () => wpos(brain), 780, 820, t > tCo - 0.15, clamp((t - tP + 0.12) / 0.3)]);
+      hud.push(["pill", "RISCO DE CONVULSÃO", 540, 620, clamp((t - tCo) / 0.3), false]);
+    } else {
+      brain.material.emissive.setHex(0x501020);
+      const tA = tAm - 0.3; amb.visible = true; const k = spring(t - tA, 1.2, 0.6);
+      amb.position.set(lerp(10, 3.4, k), 0, 3.4); amb.rotation.y = -Math.PI / 2;
+      ambLights.forEach((l, i) => l.material.color.setHex(Math.floor(t * 6 + i) % 2 ? (i ? 0x2A6BFF : 0xFF2A2A) : 0x333333));
+      guy.rotation.set(-1.5, 0.4, 0); guy.position.set(GX - 0.4, 0.22, 1.2); pose(P, { rz: 1.2, lz: -1.2 }); P.mouth.scale.set(1.2, 1.5, 1);
+      look(S([-1.8, 4.6, 10.5], [1.4, 0.9, 2.2]), S([-1.4, 4.2, 9.6], [1.4, 0.9, 2.2]), easeOut(prog(t, tA, seg.end)));
+      hud.push(["pill", "PRONTO-SOCORRO", 540, 620, clamp((t - (wordTime("horas", "pronto") ?? tAm + 1)) / 0.3), false]);
+    }
+    hud.push(["stamp", "2 HORAS", clamp(spring(lt, 1.6, 0.6))]);
+  } else if (seg.id === "dias") {
+    const tCa = wordTime("dias", "carvão") ?? seg.start + 2, tSo = wordTime("dias", "soro") ?? seg.start + 3, tMo = wordTime("dias", "monitor") ?? seg.start + 4.5, tG = wordTime("dias", "graves") ?? seg.end - 3.5, tH = wordTime("dias", "hemodiálise") ?? seg.end - 1.5;
+    bed.visible = true; table.visible = false; cansOn = false; P.can.visible = false;
+    guy.rotation.set(-Math.PI / 2 + 0.25, 0, 0); guy.position.set(0.3, 0.95, 1.15); setBelly(P, 1.5);
+    pose(P, { rz: 0.15, lz: -0.15, hx: 0.25 }); P.mouth.scale.set(1, 1.3, 1);
+    drip.position.y = 1.55 - ((t * 0.8) % 1) * 0.25;
+    drawMonitor(t, 125, 0.15);
+    dialysis.visible = t > tG - 0.12;
+    if (t < tMo - 0.12) cam(t, seg.start, tMo - 0.12, [[S([2.6, 2.6, 3.6], [0.3, 0.95, 0.3]), S([2.2, 2.4, 3.2], [0.3, 0.95, 0.3])], [S([1.6, 2.0, 2.6], [0.6, 1.4, -0.4]), S([1.4, 2.1, 2.3], [0.6, 1.4, -0.4])]]);
+    else if (t < tG - 0.12) cam(t, tMo - 0.12, tG - 0.12, [[S([-0.1, 1.6, 1.3], [-0.5, 1.45, -0.65]), S([-0.2, 1.58, 1.05], [-0.5, 1.45, -0.65])]]);
+    else cam(t, tG - 0.12, seg.end, [[S([0.9, 2.6, 3.6], [-0.6, 0.9, 0.5]), S([0.6, 2.4, 3.2], [-0.6, 0.9, 0.5])], [S([2.4, 3.0, 3.4], [-0.4, 0.9, 0.4]), S([2.0, 2.8, 3.0], [-0.4, 0.9, 0.4])]]);
+    hud.push(["pill", "CARVÃO ATIVADO", 540, 620, clamp((t - tCa) / 0.3), true]);
+    hud.push(["pill", "SORO NA VEIA", 540, 710, clamp((t - tSo) / 0.3), true]);
+    hud.push(["pill", "MONITOR 24 h", 540, 800, clamp((t - tMo) / 0.3), true]);
+    if (t > tH - 0.1) hud.push(["card", "CASOS GRAVES", "HEMODIÁLISE", "FILTRA A CAFEÍNA DO SANGUE", clamp((t - tH) / 0.3), 880]);
+    hud.push(["stamp", "2 DIAS", clamp(spring(lt, 1.6, 0.6))]);
+  } else if (seg.id === "semana") {
+    const tC = wordTime("semana", "coração") ?? seg.start + 1.5, tSo = wordTime("semana", "sono") ?? seg.start + 3.5, tCa = wordTime("semana", "cansaço") ?? seg.end - 1;
+    gone = 40; crushedN = 40; P.can.visible = false; setBelly(P, 1.0);
+    if (t < tSo - 0.12) {
+      setGhostBody(easeInOut(prog(t, tC - 0.3, tC + 0.2))); organs(t > tC - 0.3 ? [heart] : []);
+      heart.scale.setScalar(1.15 * (1 + 0.25 * Math.max(0, beat(t, 72))));
+      pose(P, { rx: -0.2, rz: 0.2, lx: -0.2, lz: -0.2 });
+      cam(t, seg.start, tSo - 0.12, [[S([GX + 1.2, 2.0, 4.4], [GX - 0.4, 1.2, 0.5]), S([GX + 0.9, 1.9, 3.9], [GX - 0.4, 1.2, 0.5])], [S([GX + 0.2, 1.55, 2.8], [GX, 1.4, 0.6]), S([GX + 0.1, 1.5, 2.5], [GX, 1.42, 0.6])]]);
+      if (t > tC - 0.1) { hud.push(["ecg", 72, 0, clamp((t - tC + 0.1) / 0.3)]); labels.push(["CORAÇÃO", HEARTW, 260, 1120, true, clamp((t - tC) / 0.3)]); hud.push(["pill", "CORAÇÃO NORMAL", 540, 800, clamp((t - tC - 0.4) / 0.3), true]); }
+    } else {
+      const sway = Math.sin(t * 1.6) * 0.06; guy.rotation.z = sway;
+      pose(P, { rx: 0.1, rz: 0.05, lx: 0.1, lz: -0.05, hx: 0.35, hz: sway }); P.eyeL.scale.set(1.1, 0.2, 1); P.eyeR.scale.set(1.1, 0.2, 1); P.mouth.scale.set(1.5, 0.7, 1);
+      cam(t, tSo - 0.12, seg.end, [[S([GX + 0.5, 2.0, 3.0], [GX, 1.75, 0.6]), S([GX + 0.35, 1.95, 2.6], [GX, 1.75, 0.6])], [S([-0.6, 2.7, 5.2], [-0.5, 0.6, 0.6]), S([-0.4, 2.5, 4.6], [-0.5, 0.6, 0.6])]]);
+      hud.push(["pill", "SONO BAGUNÇADO", 300, 640, clamp((t - tSo) / 0.3), false]);
+      hud.push(["pill", "CANSAÇO", 300, 730, clamp((t - tCa) / 0.3), false]);
+    }
+    hud.push(["stamp", "1 SEMANA", clamp(spring(lt, 1.6, 0.6))]);
+  } else if (seg.id === "virada") {
+    const tF = wordTime("virada", "fatal") ?? seg.start + 2, tCem = wordTime("virada", "cem") ?? seg.start + 3.5, tBa = wordTime("virada", "barriga") ?? seg.end - 2.5;
+    gone = 40; crushedN = 40; P.can.visible = false; towerT0 = tF - 0.6;
+    if (t < tBa - 0.12) {
+      pose(P, { rx: -0.3, rz: 0.3, lx: -1.3, lz: 0.6, hy: 0.5, hx: -0.35 }); P.eyeL.scale.set(1.3, 1.6, 1); P.eyeR.scale.set(1.3, 1.6, 1); P.mouth.scale.set(1.4, 3, 1);
+      cam(t, seg.start, tBa - 0.12, [[S([GX + 1.2, 1.8, 5.0], [GX, 1.4, 0.6]), S([GX + 0.9, 1.7, 4.4], [GX, 1.4, 0.6])], [S([1.6, 1.6, 8.6], [-0.7, 2.2, -0.8]), S([1.3, 1.5, 7.8], [-0.7, 2.3, -0.8])], [S([-3.8, 1.2, 5.6], [-0.8, 2.0, -0.8]), S([-3.4, 1.3, 5.2], [-0.8, 2.0, -0.8])]]);
+      if (t > tF - 0.1) hud.push(["counter", "DOSE FATAL", "~10 g", t > tCem ? "DE CAFEÍNA ≈ 125 LATAS" : "DE CAFEÍNA", clamp((t - tF + 0.1) / 0.3), "#FF5A4E"]);
+      if (t > tCem - 0.1) hud.push(["card", "ESTIMATIVA", "~150 mg/kg", "LITERATURA MÉDICA", clamp((t - tCem) / 0.3), 600]);
+    } else {
+      setGhostBody(easeInOut(prog(t, tBa - 0.12, tBa + 0.4))); organs([stomach, liquid]); setBelly(P, 1.8);
+      const r = rOf(4); stomach.scale.set(r, r * 0.8, r * 0.8); stomach.position.set(0.02, 1.08 + r * 0.2, 0.06);
+      const g = spring(t - tBa - 0.3, 1.3, 0.6), rg = rOf(10) * g; liquid.visible = g > 0.01; liquid.scale.set(rg, rg * 0.9, rg * 0.9); liquid.position.set(0.02, 1.12, 0.08);
+      pose(P, { rz: 0.15, lz: -0.15 });
+      look(S([GX + 0.3, 1.5, 3.6], [GX, 1.2, 0.6]), S([GX + 0.1, 1.45, 3.1], [GX, 1.2, 0.6]), easeInOut(prog(t, tBa, seg.end)));
+      hud.push(["counter", "SEU ESTÔMAGO", "~4 L", "E SÃO 10 L DE LÍQUIDO", clamp((t - tBa) / 0.3), "#FFD21F"]);
+    }
+  } else if (seg.id === "cta") {
+    pose(P, { rz: 0.4 + 2.2 * spring(lt - 0.3, 1.2, 0.5), rx: -0.3, lx: -0.2 }); P.mouth.scale.set(1, 2.5, 1); P.can.visible = false;
+    gone = 0; crushedN = 0;
+    cam(t, seg.start, seg.end, [[S([0.6, 2.4, 7.8], [-0.4, 1.7, -0.5]), S([0.3, 2.3, 6.8], [-0.4, 1.65, -0.5])], [S([2.4, 1.9, 6.4], [-0.2, 1.7, -0.5]), S([1.8, 2.1, 5.8], [-0.2, 1.7, -0.5])], [S([-1.2, 2.4, 7.4], [-0.2, 1.7, -0.5]), S([-0.4, 2.3, 6.8], [-0.2, 1.7, -0.5])]]);
+  }
+
+  drawCans(t, cansOn && table.visible ? (seg.id === "hook" ? 0.05 : -10) : null, gone, seg.id === "erro" && t > (wordTime("erro", "tremer") ?? 1e9) ? 1 : 0);
+  drawCrushed(table.visible ? crushedN : 0);
+  drawSugar(t, table.visible && ["acucar", "minutos", "horas", "semana", "virada"].includes(seg.id) ? (seg.id === "acucar" ? sugarT0 : -10) : null, Math.max(0.6, ((wordTime("acucar", "duzentos") ?? 0) - (wordTime("acucar", "quilo") ?? 0)) + 0.4));
+  drawTower(t, towerT0);
+  drawSweat(t, sweatOn);
+
+  renderer.render(scene, camera);
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.drawImage(glCanvas, 0, 0, W, H);
+  { const gr = ctx.createLinearGradient(0, 0, 0, 900); gr.addColorStop(0, "rgba(0,0,0,.55)"); gr.addColorStop(0.7, "rgba(0,0,0,.25)"); gr.addColorStop(1, "rgba(0,0,0,0)"); ctx.fillStyle = gr; ctx.fillRect(0, 0, W, 900); }
+  handle(); serie(t);
+
+  if (seg.id === "hook") {
+    const tEnd = (wordTime("hook", "não") ?? seg.start + 3) + 0.1;
+    const a = 1 - prog(t, tEnd, tEnd + 0.3);
+    const s1 = spring(lt - 0.05, 1.6, 0.7), s2 = spring(lt - 0.22, 1.3, 0.5), s3 = spring(lt - 0.4, 1.6, 0.7);
+    if (a > 0) {
+      ctx.save(); ctx.textAlign = "center"; ctx.lineJoin = "round";
+      ctx.globalAlpha = a * clamp(s1 * 1.5); ctx.font = '800 66px "Inter"'; ctx.lineWidth = 12; ctx.strokeStyle = "#111"; ctx.strokeText("E se você tomasse", W / 2, 360 + 30 * (1 - s1)); ctx.fillStyle = "#fff"; ctx.fillText("E se você tomasse", W / 2, 360 + 30 * (1 - s1));
+      ctx.save(); ctx.globalAlpha = a * clamp(s2 * 1.5); ctx.translate(W / 2, 500); ctx.scale(0.75 + 0.25 * s2, 0.75 + 0.25 * s2);
+      ctx.font = '900 150px "Inter"'; ctx.lineWidth = 22; ctx.strokeText("40 LATAS", 0, 0); ctx.fillStyle = "#FFD21F"; ctx.fillText("40 LATAS", 0, 0);
+      ctx.font = '900 104px "Inter"'; ctx.lineWidth = 18; ctx.strokeText("DE ENERGÉTICO?", 0, 115); ctx.fillStyle = "#fff"; ctx.fillText("DE ENERGÉTICO?", 0, 115); ctx.restore();
+      ctx.globalAlpha = a * clamp(s3 * 1.5); ctx.font = '800 60px "Inter"'; ctx.lineWidth = 12; ctx.strokeStyle = "#111"; ctx.strokeText("uma atrás da outra", W / 2, 720 + 30 * (1 - s3)); ctx.fillStyle = "#fff"; ctx.fillText("uma atrás da outra", W / 2, 720 + 30 * (1 - s3));
+      ctx.restore();
+    }
+  }
+  if (seg.id === "erro") { const tT = wordTime("erro", "tremer") ?? seg.start + 2, tOl = wordTime("erro", "olho") ?? seg.start + 3.5;
+    if (t > tT && t < tOl - 0.12) tag("TREC TREC!", W / 2 + 160, 900, clamp((t - tT) / 0.15), "#FFFFFF", 100);
+    if (t > tOl) tag("TIC! TIC!", W / 2 + 200, 760, clamp((t - tOl) / 0.15), "#FFD21F", 100); }
+  if (seg.id === "acucar") { const tDu = wordTime("acucar", "duzentos") ?? seg.end - 2.5; if (t > tDu && camera.position.z < 2.7) { const q = project([SUG[0], SUG[1] + 0.26, SUG[2]]); tag("~200 CUBOS", q[0], q[1] - 30, clamp((t - tDu) / 0.25), "#FFFFFF", 76); } }
+  if (seg.id === "minutos") { const tDi = wordTime("minutos", "dispara") ?? seg.start + 3, tB = wordTime("minutos", "bate") ?? seg.end - 3, tV = wordTime("minutos", "vômito") ?? seg.end - 1;
+    if (t > tDi && t < tB - 0.12) tag("TUM-TUM-TUM!", W / 2 + 120, 1250, clamp((t - tDi) / 0.15) * (0.8 + 0.2 * Math.abs(Math.sin(t * 9))), "#FF5A4E", 80);
+    if (t > tV) tag("BLÉÉÉ!", W / 2 + 200, 1130, clamp((t - tV) / 0.15), "#D6E23A", 140); }
+  if (seg.id === "horas") { const tAm = wordTime("horas", "ambulância") ?? seg.end - 2; if (t > tAm - 0.3) tag("UIÓÓ UIÓÓ!", W / 2, 880, clamp((t - tAm + 0.3) / 0.2) * (0.75 + 0.25 * Math.abs(Math.sin(t * 6))), "#FFFFFF", 100); }
+  if (seg.id === "semana") { const tSo = wordTime("semana", "sono") ?? seg.start + 3.5; if (t > tSo) tag("03:00 E NADA DE DORMIR", W / 2, 1230, clamp((t - tSo) / 0.2), "#9FD4FF", 60); }
+  if (seg.id === "virada") { const tBa = wordTime("virada", "barriga") ?? seg.end - 2.5; if (t > tBa + 0.5) tag("NEM CABE!", W / 2 + 170, 1230, clamp((t - tBa - 0.5) / 0.2), "#FF5A4E", 100); }
+  for (const h of hud) {
+    if (h[0] === "counter") counter(h[1], h[2], h[3], h[4], h[5]);
+    if (h[0] === "pill") pill(h[1], h[2], h[3], h[4], h[5]);
+    if (h[0] === "stamp") stamp(h[1], h[2]);
+    if (h[0] === "bar") bar(h[1], h[2], h[3]);
+    if (h[0] === "card") card(h[1], h[2], h[3], h[4], h[5]);
+    if (h[0] === "ecg") ecg(t, h[1], h[2], h[3]);
+    if (h[0] === "blocks") blocks(h[1], h[2]);
+  }
+  for (const l of labels) organLabel(l[0], l[1](), l[2], l[3], l[4], l[5]);
+  timeline(seg.id, clamp(lt / 0.3));
+  if (seg.id === "cta") {
+    const a = clamp(spring(lt - 0.2, 1.4, 0.7) * 1.3);
+    const tQ = wordTime("cta", "qual") ?? seg.start + 2.5; const b = clamp(spring(t - tQ + 0.1, 1.4, 0.7) * 1.3);
+    ctx.save(); ctx.globalAlpha = a;
+    ctx.textAlign = "center"; ctx.lineJoin = "round"; ctx.font = '900 92px "Inter"'; ctx.lineWidth = 18; ctx.strokeStyle = "#111";
+    ctx.strokeText("NÃO TENTE ISSO", W / 2, 300); ctx.fillStyle = "#FF5A4E"; ctx.fillText("NÃO TENTE ISSO", W / 2, 300);
+    ctx.globalAlpha = b;
+    ctx.fillStyle = "#FFD21F"; ctx.beginPath(); ctx.roundRect(110, 370, 860, 250, 28); ctx.fill();
+    ctx.fillStyle = "#111"; ctx.font = '900 66px "Inter"'; ctx.fillText("Qual a próxima", W / 2, 470); ctx.fillText("experiência?", W / 2, 555);
+    ctx.font = '800 40px "Inter"'; ctx.fillStyle = "#fff"; ctx.lineWidth = 10;
+    const ops = ["🌶️ 100 pimentas", "☕ 5 L de café", "🍫 5 kg de brigadeiro"];
+    ops.forEach((o, i) => { const c = clamp(spring(t - tQ - 0.3 - i * 0.18, 1.6, 0.7) * 1.3); ctx.globalAlpha = b * c; ctx.fillStyle = "rgba(0,0,0,.55)"; ctx.beginPath(); ctx.roundRect(240, 650 + i * 78 + 10 * (1 - c), 600, 64, 32); ctx.fill(); ctx.fillStyle = "#fff"; ctx.fillText(o, W / 2, 696 + i * 78 + 10 * (1 - c)); });
+    ctx.globalAlpha = b; ctx.font = '900 58px "Inter"'; ctx.lineWidth = 14; ctx.strokeStyle = "#111"; ctx.strokeText("COMENTA ↓", W / 2, 950); ctx.fillStyle = "#fff"; ctx.fillText("COMENTA ↓", W / 2, 950);
+    ctx.globalAlpha = a; ctx.font = '700 28px "Inter"'; ctx.fillStyle = "rgba(255,255,255,.95)"; ctx.strokeStyle = "rgba(0,0,0,.6)"; ctx.lineWidth = 6;
+    ctx.strokeText("Ilustração exagerada. Não tente isso.", W / 2, 1830); ctx.fillText("Ilustração exagerada. Não tente isso.", W / 2, 1830);
+    ctx.restore();
+  }
+  captions(t);
+};
+window.DURATION = DURATION;
+Promise.all(['900 92px "Inter"', '800 34px "Inter"'].map(f => document.fonts.load(f))).then(() => { window.seek(0); window.READY = true; });
+</script>
+</body></html>
