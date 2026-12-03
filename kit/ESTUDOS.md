@@ -100,6 +100,11 @@ Conclusões:
   @animaet e @mildly quase não pausam. As pausas que o Lucas pediu estão dentro do que funciona.
 - Primeiro corte: as referências cortam entre 3 e 7 s; o ep05 v1 só cortava aos 18 s.
 
+- Tema de SOM/BARULHO (ep12): medidor de decibéis fixo na lateral com marcas de referência que acendem quando citadas
+  (140 LIMITE SEGURO, 164 ESPINGARDA, 168 BEXIGA) faz o papel de contador; cartão com a fonte do estudo (Univ. de Alberta, 2017).
+- Tarefa longa e braçal (encher 1.000 bexigas): contador de ESFORÇO (sopros) + relógio 08:00 → 16:20 + barra "de 1.000"
+  mostram o tamanho do absurdo sem precisar de mais números na fala.
+
 ## Checklist rápido (marcar no fim de cada episódio)
 - [ ] Movimento nos quadros 0 a 3 e pergunta na tela
 - [ ] Algo dá errado antes da explicação

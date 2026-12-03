@@ -189,3 +189,22 @@ checklist do fim dele antes de publicar. Leia o `pilar.html` inteiro antes de es
   `beat()` (forma de onda, também usada para pulsar o coração do raio-x e no monitor 3D do hospital via CanvasTexture),
   `blocks()` (8 blocos = "8× o limite diário"), latas instanciadas em pirâmide, latas amassadas no chão, cubos de açúcar
   caindo e torre de 120 latas na virada. Tempos: pip ~7 min; TTS 10 trechos ~23 min (todos ≥ 0,83 e conferidos no analisa.py); vídeo de 101 s.
+
+## Lições do ep12 (03/12, quarto cheio de bexigas)
+- mix.py TRAVADO (laço infinito): efeitos ritmados escritos como `while t < fim: k = int(t / per); ...; t = (k + 1) * per`
+  travam quando o arredondamento faz `int(t / per)` devolver o mesmo k (o mix ficou 15 min rodando à toa, disputando CPU com o
+  render). Usar sempre `for k in range(...)` com índice inteiro. Achado com `faulthandler.dump_traceback_later(60)`.
+  O `lp()` também passou a usar soma acumulada (mais rápido que np.convolve). Mix completo: ~4 s (`exemplo-ep12/mix.py`).
+- Objeto instanciado ENCHENDO o cenário com o mascote dentro (1.000 bexigas no quarto): `drawBalloons()` com zona de exclusão
+  em volta do boneco + "túnel" vazio entre ele e a câmera; sem isso o mascote some (ver `exemplo-ep12/cena.html`).
+- Objetos saindo por uma porta (avalanche): rota em 2 fases (vai até o vão da porta, depois espalha), senão atravessam a parede.
+  Porta com dobradiça: conferir o sinal da rotação (a primeira versão abria para DENTRO do quarto).
+- Tomada aberta de quarto 3 m + corredor com quadro vertical: câmera a ~10 m (campo horizontal ~30°). A 7 m o mascote no
+  corredor ficou cortado ou escondido atrás da parede; mais seguro deixá-lo na frente da parede (z maior).
+- Close de "choque na maçaneta": a maçaneta fica do lado da porta para onde o eixo local +x aponta depois de girar;
+  conferir de que lado está antes de posicionar mascote e câmera (a 1ª versão filmava as costas dele com a câmera dentro do corpo).
+- TTS: "bexiga" sai às vezes "bestiga/bechiga" no whisper mesmo com 0,97 (4 tentativas, 0,89): se o analisa.py não mostra
+  palavra faltando, aceitar. Pergunta curta "E se nenhuma estourar?" saiu "e sem nenhuma" (0,75): alongar ("E se nenhuma
+  delas estourar?") resolveu. Aviso "não estoure bexigas perto do ouvido" saiu errado (0,78): "não tente fazer isso perto do
+  ouvido" saiu 1,0. Frase com "e vem a tontura" saiu "e venha" (mesmo problema do "vem o enjoo" do ep09): usar "e bate uma tontura".
+- Tempos: pip ~8 min; TTS 9 trechos ~22 min + 5 trechos regenerados com tts97 ~28 min; vídeo de ~123 s.
