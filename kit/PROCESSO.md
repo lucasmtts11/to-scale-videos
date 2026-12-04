@@ -208,3 +208,24 @@ checklist do fim dele antes de publicar. Leia o `pilar.html` inteiro antes de es
   delas estourar?") resolveu. Aviso "não estoure bexigas perto do ouvido" saiu errado (0,78): "não tente fazer isso perto do
   ouvido" saiu 1,0. Frase com "e vem a tontura" saiu "e venha" (mesmo problema do "vem o enjoo" do ep09): usar "e bate uma tontura".
 - Tempos: pip ~8 min; TTS 9 trechos ~22 min + 5 trechos regenerados com tts97 ~28 min; vídeo de ~123 s.
+
+## Lições do ep13 (04/12, caixa d'água de 1.000 L estourando na laje)
+- OOM NO 1º TRECHO: o primeiro `tts.py` (hook) morreu por falta de memória enquanto o pip/npm ainda mexiam no disco e o modelo
+  baixava; o run_tts.sh seguiu para o próximo trecho sem avisar. Conferir `dmesg | grep -i killed` e `ls voz_*.wav` e
+  enfileirar o trecho que faltou (run2.sh que espera "TODOS_FIM"). O tts97 do trecho "tempo" (4 frases) também foi morto no fim:
+  o arquivo antigo fica, então não há perda, mas confira a data do voz_<trecho>.wav.
+- "laje" no whisper sai "lagem / lade / loja / alarge" mesmo quando a voz está certa (o mesmo áudio inteiro foi ouvido ora
+  "laje", ora "loja" no analisa.py). "Numa laje de 40 m²" vira "loja de 40 m²" pelo contexto. Palavra-chave no FIM da frase
+  ("...em cima da laje?") saiu pior: reescrever para ela não ficar no fim ("em cima da laje da sua casa?") deu 1,0.
+- Número decimal falado ("dois centímetros e meio") o whisper escreve "2,5 cm" e a similaridade cai para 0,76 mesmo com a
+  fala certa; `tts98.py` (exemplo-ep13) converte "2,5 cm" antes de comparar. Generalizar se aparecer outro decimal.
+- tts97 é lento quando alguma frase nunca chega a 0,97 (4 tentativas × ~1 min por frase): ~5-8 min por trecho. Reservar ~45 min
+  para regenerações; pedir 0,97 só nos trechos com palavra realmente errada.
+- Caixa d'água: `LatheGeometry` (Ø 1,16 m base → 1,52 m topo) com o fundo deformável (barriga entre tijolos soltos) e
+  `squash` ao esvaziar; lâmina d'água = `CircleGeometry` que cresce, recortada nas bordas da laje com `clippingPlanes`
+  (renderer.localClippingEnabled = true) + anel de espuma na frente da onda. Forro de gesso em placas 1×1 m que escurecem,
+  embarrigam e caem; laje do banheiro em duas metades articuladas nas paredes (colapso em "V").
+- Câmera de close embaixo de uma lâmpada pendente com o mascote entre a câmera e a lâmpada = quadro laranja (colete): no
+  close de objeto do teto, tirar o mascote da linha câmera→objeto.
+- CTA com o mascote em cima da laje: olhar a câmera para CIMA (alvo ~1,5 m acima da cabeça) deixa o mascote abaixo das
+  opções do CTA (antes a cabeça ficava escondida atrás das pílulas).

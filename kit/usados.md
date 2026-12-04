@@ -9,3 +9,4 @@
 - ep10 (01/12/2026): E se você empilhasse 1 milhão de reais em notas de R$ 2? [absurdo] (agendado no Buffer 19:00)
 - ep11 (02/12/2026): E se você tomasse 40 latas de energético? [comida] (agendado no Buffer 19:00)
 - ep12 (03/12/2026): E se você enchesse o seu quarto de bexigas até o teto? [absurdo] (agendado no Buffer 19:00)
+- ep13 (04/12/2026): E se a caixa d'água de 1.000 litros estourasse em cima da laje? [engenharia] (agendado no Buffer 19:00)

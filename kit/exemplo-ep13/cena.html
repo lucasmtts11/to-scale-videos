@@ -1,0 +1,749 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<style>html,body{margin:0;background:#000}canvas{display:block}#gl{position:absolute;left:-9999px}</style>
+</head><body>
+<canvas id="out" width="1080" height="1920"></canvas>
+<script src="timeline.js"></script>
+<script type="module">
+import * as THREE from "./node_modules/three/build/three.module.js";
+const W = 1080, H = 1920;
+const TL = window.TL;
+const DURATION = TL.total;
+
+// ================= utilitários =================
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const lerp = (a, b, k) => a + (b - a) * k;
+const prog = (t, a, b) => clamp((t - a) / (b - a));
+const easeOut = x => 1 - Math.pow(1 - clamp(x), 3);
+const easeIn = x => Math.pow(clamp(x), 2);
+function spring(t, f = 1.6, z = 0.6) { if (t <= 0) return 0; const w = 2*Math.PI*f, wd = w*Math.sqrt(1-z*z); return 1 - Math.exp(-z*w*t)*(Math.cos(wd*t) + (z*w/wd)*Math.sin(wd*t)); }
+const hash = n => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+const nrm = w => w.toLowerCase().replace(/[^a-zà-ú0-9]/g, "");
+function wordTime(seg, w, nth = 0) {
+  const list = TL.words.filter(x => x.seg === seg && nrm(x.w) === w);
+  const l2 = list.length ? list : TL.words.filter(x => x.seg === seg && nrm(x.w).startsWith(w));
+  return l2.length ? l2[Math.min(nth, l2.length - 1)].s : null;
+}
+const PHR = {};
+TL.words.forEach((w, i) => { const p = TL.words[i - 1]; if (!p || p.seg !== w.seg || /[.?!…]$/.test(p.w)) (PHR[w.seg] ||= []).push(w.s); });
+const ph = (seg, i) => { const l = PHR[seg] || []; return l[Math.min(i, l.length - 1)]; };
+
+// ================= renderer / cena =================
+const glCanvas = document.createElement("canvas"); glCanvas.id = "gl"; document.body.appendChild(glCanvas);
+const renderer = new THREE.WebGLRenderer({ canvas: glCanvas, antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1); renderer.setSize(W, H, false);
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
+renderer.localClippingEnabled = true;
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x8FC8EE);
+const camera = new THREE.PerspectiveCamera(50, W / H, 0.3, 400);
+const hemi = new THREE.HemisphereLight(0xFFF6E6, 0x5C6A5A, 1.35); scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xFFE7C2, 2.5);
+sun.position.set(12, 22, 16); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -12, right: 12, top: 12, bottom: -10, near: 1, far: 70 }); sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.03;
+scene.add(sun);
+const amb = new THREE.AmbientLight(0xFFF1DD, 0.55); scene.add(amb);
+const plSala = new THREE.PointLight(0xFFE8C8, 10, 9, 1.6); plSala.position.set(-1.5, 2.3, 0.2); scene.add(plSala);
+const plBan = new THREE.PointLight(0xFFF2DD, 7, 6, 1.6); plBan.position.set(2.5, 2.3, 0.0); scene.add(plBan);
+const M = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.85, flatShading: true, ...extra });
+const box = (w, h, d, mat) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.castShadow = m.receiveShadow = true; return m; };
+const cyl = (rt, rb, h, seg, mat) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg), mat); m.castShadow = m.receiveShadow = true; return m; };
+
+// ---- chão / rua / vizinhos
+{
+  const c = document.createElement("canvas"); c.width = c.height = 256; const g = c.getContext("2d");
+  g.fillStyle = "#6FA544"; g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 900; i++) { g.fillStyle = ["#679C3E", "#78AE4B", "#629339"][i % 3]; g.fillRect(hash(i) * 256, hash(i + 5) * 256, 3, 6); }
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(40, 40); t.colorSpace = THREE.SRGBColorSpace;
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(260, 260), new THREE.MeshStandardMaterial({ map: t, roughness: 0.95 })); floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+  const side = new THREE.Mesh(new THREE.PlaneGeometry(60, 3), M(0xCFC8BA)); side.rotation.x = -Math.PI / 2; side.position.set(0, 0.01, 5.0); side.receiveShadow = true; scene.add(side);
+  const road = new THREE.Mesh(new THREE.PlaneGeometry(90, 7), M(0x4A4D55)); road.rotation.x = -Math.PI / 2; road.position.set(0, 0.015, 10.5); road.receiveShadow = true; scene.add(road);
+  for (let i = 0; i < 14; i++) { const d = box(1.6, 0.02, 0.22, M(0xF4F1E6)); d.position.set(-26 + i * 4, 0.03, 10.5); scene.add(d); }
+  const cols = [0xD9C6A5, 0xB9C9D6, 0xE0B9A0, 0xC9D3B2, 0xD8D2C8];
+  [[-12, -1, 7, 3.4, 6], [12, -1, 7, 3.2, 6], [-22, -3, 8, 6.5, 7], [22, -2, 8, 3.6, 7], [-4, -14, 9, 7, 7], [9, -15, 9, 3.6, 7]].forEach(([x, z, w, h, d], i) => {
+    const b = box(w, h, d, M(cols[i % 5])); b.position.set(x, h / 2, z); scene.add(b);
+    const roof = box(w + 0.2, 0.3, d + 0.2, M(0xB0A898)); roof.position.set(x, h + 0.15, z); scene.add(roof);
+    const ct = cyl(0.55, 0.45, 0.6, 12, M(0x3B7DD8)); ct.position.set(x + w / 4, h + 0.6, z - d / 5); scene.add(ct);
+    for (let k = 0; k < 2; k++) { const wd = box(1.2, 1.0, 0.05, M(0x6E8FA8, { roughness: 0.3 })); wd.position.set(x - w / 4 + k * w / 2, 1.6, z + d / 2 + 0.03); scene.add(wd); }
+  });
+  for (let i = 0; i < 12; i++) {
+    const x = -24 + i * 4.3 + hash(i) * 1.5; if (Math.abs(x) < 6) continue;
+    const tr = cyl(0.15, 0.2, 1.4, 6, M(0x6A4A2A)); tr.position.set(x, 0.7, 6.4); scene.add(tr);
+    const cr = new THREE.Mesh(new THREE.IcosahedronGeometry(1.1 + hash(i + 2) * 0.4, 0), M(0x3E7D3A)); cr.position.set(x, 2.3, 6.4); cr.castShadow = true; scene.add(cr);
+  }
+}
+
+// ================= casa térrea em corte (8 m x 5 m = 40 m² de laje) =================
+const X0 = -4, X1 = 4, Z0 = -2.5, Z1 = 2.5, ST = 0.15, WH = 2.75, WT = 0.15, LT = 0.14;
+const yL = ST + WH, yT = yL + LT;           // base e topo da laje
+const XP = 1.0;                              // parede sala | banheiro
+const matOut = M(0xE8D9BC), matSala = M(0xF3E4C8), matBan = M(0xD9E8E2), matSlab = M(0xB9B4AA), matEdge = M(0xD9D4CA);
+const house = new THREE.Group(); scene.add(house);
+const ground = box(8.4, ST, 5.4, matSlab); ground.position.set(0, ST / 2, 0); house.add(ground);
+{
+  const back = box(8.3, WH, WT, matSala); back.position.set(0, ST + WH / 2, Z0 - 0.02); house.add(back);
+  for (const sx of [-1, 1]) { const sw = box(WT, WH, 5.3, matOut); sw.position.set(sx * 4.07, ST + WH / 2, 0); house.add(sw); }
+  const part = box(WT, WH, 4.0, matBan); part.position.set(XP, ST + WH / 2, -0.5); house.add(part);
+  // sala: sofá, tapete, TV, mesinha
+  const rug = box(2.6, 0.02, 1.9, M(0xC0504D)); rug.position.set(-1.6, ST + 0.01, 0.1); house.add(rug);
+  const sofaM = M(0x5B6E8C); const sofa = box(2.3, 0.45, 0.85, sofaM); sofa.position.set(-1.6, ST + 0.23, -1.9); house.add(sofa);
+  const sb = box(2.3, 0.5, 0.22, sofaM); sb.position.set(-1.6, ST + 0.65, -2.3); house.add(sb);
+  const tvR = box(0.5, 0.5, 1.6, M(0x7A5A3A)); tvR.position.set(-3.65, ST + 0.25, 0.2); house.add(tvR);
+  const tv = box(0.06, 0.75, 1.3, M(0x222222, { roughness: 0.3 })); tv.position.set(-3.6, ST + 0.95, 0.2); house.add(tv);
+  const ct = box(0.9, 0.3, 0.6, M(0x9A6B43)); ct.position.set(-1.6, ST + 0.15, -0.6); house.add(ct);
+  const qd = box(1.0, 0.7, 0.04, M(0xF2C14E)); qd.position.set(-1.6, ST + 1.75, Z0 + 0.08); house.add(qd);
+  // banheiro: vaso, pia, box
+  const vaso = box(0.42, 0.42, 0.6, M(0xF4F4F4, { roughness: 0.3 })); vaso.position.set(3.3, ST + 0.21, -1.9); house.add(vaso);
+  const cxa = box(0.45, 0.45, 0.18, M(0xF4F4F4, { roughness: 0.3 })); cxa.position.set(3.3, ST + 0.6, -2.3); house.add(cxa);
+  const pia = box(0.6, 0.15, 0.45, M(0xF4F4F4, { roughness: 0.3 })); pia.position.set(1.9, ST + 0.85, -2.15); house.add(pia);
+  const pe = box(0.15, 0.75, 0.15, M(0xF4F4F4)); pe.position.set(1.9, ST + 0.4, -2.15); house.add(pe);
+  const esp = box(0.55, 0.7, 0.03, M(0x9FC6E0, { roughness: 0.15, metalness: 0.3 })); esp.position.set(1.9, ST + 1.55, Z0 + 0.08); house.add(esp);
+  const boxv = box(0.03, 1.9, 1.1, M(0xBFE3F2, { transparent: true, opacity: 0.45, roughness: 0.1 })); boxv.position.set(2.7, ST + 0.95, 1.0); house.add(boxv);
+  const chu = cyl(0.12, 0.12, 0.03, 10, M(0xC8CCD2, { metalness: 0.6 })); chu.position.set(3.4, ST + 2.1, 1.0); house.add(chu);
+  // portinha
+  const door = box(0.05, 2.05, 0.8, M(0x8A5A34)); door.position.set(XP, ST + 1.03, 1.0); house.add(door); door.visible = false;
+}
+// laje: parte A (sala, x -4.1..1) inteira; parte B (banheiro) em duas metades articuladas (colapso)
+const slabA = box(5.1 + 0.1, LT, 5.3, matSlab); slabA.position.set((X0 - 0.1 + XP) / 2, yL + LT / 2, 0); house.add(slabA);
+const halfL = new THREE.Group(), halfR = new THREE.Group(); house.add(halfL, halfR);
+halfL.position.set(XP, yL, 0); halfR.position.set(X1 + 0.1, yL, 0);
+{ const a = box(1.5, LT, 5.3, matSlab); a.position.set(0.75, LT / 2, 0); halfL.add(a); const b = box(1.6, LT, 5.3, matSlab); b.position.set(-0.8, LT / 2, 0); halfR.add(b); }
+const slabEdge = box(8.4, 0.24, 0.1, matEdge); slabEdge.position.set(0, yL + 0.06, Z1 + 0.16); house.add(slabEdge);
+// platibanda / mureta (0,5 m)
+const mur = new THREE.Group(); house.add(mur);
+{ const pb = box(8.3, 0.5, 0.14, matOut); pb.position.set(0, yT + 0.25, Z0 - 0.02); mur.add(pb);
+  for (const sx of [-1, 1]) { const p2 = box(0.14, 0.5, 5.3, matOut); p2.position.set(sx * 4.07, yT + 0.25, 0); mur.add(p2); }
+  const pf = box(8.3, 0.5, 0.14, matOut); pf.position.set(0, yT + 0.25, Z1 + 0.12); mur.add(pf); }
+// conduíte / furo na laje acima da lâmpada
+const furo = cyl(0.09, 0.09, 0.02, 10, M(0x2A2A2A)); furo.position.set(-1.5, yT + 0.005, 0.2); house.add(furo);
+// lâmpada pendente da sala
+const lampG = new THREE.Group(); lampG.position.set(-1.5, yL - 0.15, 0.2); house.add(lampG);
+{ const fio = cyl(0.01, 0.01, 0.45, 4, M(0x222222)); fio.position.y = -0.2; lampG.add(fio); }
+const lampMat = M(0xFFF3C4, { emissive: 0xFFD98A, emissiveIntensity: 0.9 });
+const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), lampMat); bulb.position.y = -0.48; lampG.add(bulb);
+const cup = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.2, 10, 1, true), M(0x3B4A5A, { side: THREE.DoubleSide })); cup.position.y = -0.4; lampG.add(cup);
+// forro de gesso (5 x 5 placas de 1 m embaixo da laje da sala)
+const FORRO = []; const forroMat = [];
+for (let ix = 0; ix < 5; ix++) for (let iz = 0; iz < 5; iz++) {
+  const mt = M(0xF6F4EE); forroMat.push(mt);
+  const p = box(0.99, 0.03, 0.99, mt); const pos = new THREE.Vector3(X0 + 0.5 + ix, yL - 0.12, Z0 + 0.5 + iz);
+  p.position.copy(pos); house.add(p); FORRO.push({ mesh: p, pos, ix, iz, mt, i: FORRO.length });
+}
+// mofo (manchas) no forro e na parede
+const mofo = [];
+for (let k = 0; k < 9; k++) {
+  const m = new THREE.Mesh(new THREE.CircleGeometry(0.25 + hash(k) * 0.3, 10), new THREE.MeshStandardMaterial({ color: [0x4A5A3A, 0x5E6B44, 0x3E4A33][k % 3], transparent: true, opacity: 0.75, roughness: 1 }));
+  if (k < 5) { m.position.set(-3.6 + hash(k + 2) * 4.2, ST + 1.6 + hash(k + 4) * 1.0, Z0 + 0.075); }
+  else { m.rotation.x = Math.PI / 2; m.position.set(X0 + 0.4 + hash(k + 7) * 0.6, ST + 1.8 + hash(k + 1) * 0.8, Z0 + 0.4 + hash(k + 3) * 3.5); m.rotation.set(0, Math.PI / 2, 0); }
+  house.add(m); mofo.push(m);
+}
+// rachaduras na laje (vista de cima) e na parede
+const cracksTop = new THREE.Group(); house.add(cracksTop);
+for (let k = 0; k < 4; k++) { const c = box(0.05, 0.02, 0.9 + k * 0.2, M(0x2A2420)); c.castShadow = false; c.position.set(2.5 + Math.sin(k * 2.3) * 0.5, yT + 0.012, -0.6 + (k - 1.5) * 0.9); c.rotation.y = Math.sin(k * 1.7) * 0.8; cracksTop.add(c); }
+
+// ================= caixa d'água 1.000 L (Ø 1,52 m em cima, Ø 1,16 m na base, ~0,97 m de altura) =================
+const TX = 2.5, TZ = -0.6, BRH = 0.19;
+const tank = new THREE.Group(); house.add(tank);
+const tankBody = new THREE.Group(); tank.add(tankBody);
+const lathePts = []; const NR = 8;
+for (let i = 0; i <= NR; i++) lathePts.push(new THREE.Vector2(0.58 * i / NR, 0));
+for (let i = 1; i <= 10; i++) lathePts.push(new THREE.Vector2(0.58 + 0.18 * i / 10, 0.76 * i / 10));
+lathePts.push(new THREE.Vector2(0.72, 0.78));
+const tankGeo = new THREE.LatheGeometry(lathePts, 28); const tankBase = Float32Array.from(tankGeo.attributes.position.array);
+const tankMat = M(0x2F7FD6, { roughness: 0.55 });
+const tankMesh = new THREE.Mesh(tankGeo, tankMat); tankMesh.castShadow = tankMesh.receiveShadow = true; tankBody.add(tankMesh);
+const lid = cyl(0.36, 0.78, 0.2, 28, M(0x2A70C2, { roughness: 0.5 })); lid.position.y = 0.86; tankBody.add(lid);
+const lidTop = cyl(0.16, 0.36, 0.06, 20, M(0x2A70C2)); lidTop.position.y = 0.99; tankBody.add(lidTop);
+const ring1 = new THREE.Mesh(new THREE.TorusGeometry(0.69, 0.025, 6, 32), M(0x2668B4)); ring1.rotation.x = Math.PI / 2; ring1.position.y = 0.55; tankBody.add(ring1);
+const ring2 = ring1.clone(); ring2.scale.setScalar(0.92); ring2.position.y = 0.28; tankBody.add(ring2);
+// tubo de saída
+const tubo = cyl(0.04, 0.04, 0.8, 8, M(0xF4F4F4)); tubo.rotation.z = Math.PI / 2; tubo.position.set(0.85, 0.12, 0); tankBody.add(tubo);
+// rachadura (fica na face da frente, voltada para +z/+x)
+const crackG = new THREE.Group(); tankBody.add(crackG);
+for (let k = 0; k < 5; k++) { const c = box(0.035, 0.22, 0.02, M(0x101820)); c.castShadow = false; c.position.set(0, 0.08 + k * 0.13, 0); c.rotation.z = (k % 2 ? 0.45 : -0.45); crackG.add(c); }
+crackG.position.set(0.42, 0, 0.45); crackG.rotation.y = Math.PI / 4;
+// tijolos soltos (base improvisada)
+const bricks = []; const brickMat = M(0xB5562E);
+[[-0.38, -0.38], [0.38, -0.38], [-0.38, 0.38], [0.38, 0.38]].forEach(([x, z], i) => { const b = box(0.4, BRH, 0.2, brickMat); b.position.set(TX + x, yT + BRH / 2, TZ + z); b.rotation.y = i % 2 ? 0.2 : -0.1; house.add(b); bricks.push(b); });
+// base correta (laje lisa) — para a explicação
+const baseOk = box(1.5, 0.12, 1.5, M(0xA9A9A9)); baseOk.position.set(TX, yT + 0.06, TZ); house.add(baseOk);
+function setTank(o) {
+  // o.bulge: barriga do fundo entre tijolos; o.squash: perde a forma ao esvaziar; o.crack: 0..1
+  const pos = tankGeo.attributes.position, a = pos.array, b = tankBase;
+  for (let i = 0; i < b.length; i += 3) {
+    const x = b[i], y = b[i + 1], z = b[i + 2], r = Math.hypot(x, z);
+    let yy = y, s = 1;
+    if (o.bulge && y < 0.01) yy = y - o.bulge * (1 - Math.pow(r / 0.58, 2));
+    if (o.squash) { s = 1 + o.squash * 0.12 * Math.sin(Math.PI * clamp(y / 0.76)); yy = yy * (1 - o.squash * 0.18); if (x > 0.2 && z > 0.2) s -= o.squash * 0.18; }
+    a[i] = x * s; a[i + 1] = yy; a[i + 2] = z * s;
+  }
+  pos.needsUpdate = true; tankGeo.computeVertexNormals();
+  lid.position.y = 0.86 * (1 - (o.squash || 0) * 0.18); lidTop.position.y = lid.position.y + 0.13;
+  ring1.position.y = 0.55 * (1 - (o.squash || 0) * 0.18); ring2.position.y = 0.28 * (1 - (o.squash || 0) * 0.18);
+  crackG.visible = (o.crack || 0) > 0.01; crackG.scale.set(1 + (o.crack > 1 ? (o.crack - 1) * 2.5 : 0), clamp(o.crack || 0), 1);
+}
+
+// ================= água =================
+const WMAT = new THREE.MeshStandardMaterial({ color: 0x4FA3E8, transparent: true, opacity: 0.78, roughness: 0.08, metalness: 0.15,
+  clippingPlanes: [new THREE.Plane(new THREE.Vector3(1, 0, 0), 3.93), new THREE.Plane(new THREE.Vector3(-1, 0, 0), 3.93), new THREE.Plane(new THREE.Vector3(0, 0, 1), 2.43), new THREE.Plane(new THREE.Vector3(0, 0, -1), 2.43)] });
+const sheet = new THREE.Mesh(new THREE.CircleGeometry(1, 48), WMAT); sheet.rotation.x = -Math.PI / 2; sheet.receiveShadow = true; scene.add(sheet);
+const FOAM = new THREE.MeshStandardMaterial({ color: 0xE8F6FF, transparent: true, opacity: 0.9, roughness: 0.3, clippingPlanes: WMAT.clippingPlanes });
+const front = new THREE.Mesh(new THREE.RingGeometry(0.93, 1.0, 48), FOAM); front.rotation.x = -Math.PI / 2; scene.add(front);
+const puddle = new THREE.Mesh(new THREE.CircleGeometry(1, 32), new THREE.MeshStandardMaterial({ color: 0x5FAEEA, transparent: true, opacity: 0.7, roughness: 0.05 })); puddle.rotation.x = -Math.PI / 2; scene.add(puddle);
+// gotas / jatos (instanciadas)
+const NDROP = 260;
+const drops = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.5, 0), new THREE.MeshStandardMaterial({ color: 0x6CB8F0, roughness: 0.1, transparent: true, opacity: 0.9 }), NDROP); drops.frustumCulled = false; scene.add(drops);
+function drawDrops(t, list) {
+  // cada item: {t0, n, p:[x,y,z], v:[vx,vy,vz], spr, size, life, floor, loop}
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), s = new THREE.Vector3();
+  let n = 0;
+  for (const d of list) {
+    for (let j = 0; j < d.n && n < NDROP; j++, n++) {
+      let u = t - d.t0 - (d.loop ? 0 : j * (d.stag ?? 0.004));
+      if (d.loop) u = ((t - d.t0) + j * d.loop / d.n) % d.loop;
+      if (u < 0 || u > d.life || t < d.t0) { m.makeScale(0, 0, 0); drops.setMatrixAt(n, m); continue; }
+      const a = hash(n + j * 3.1) * Math.PI * 2, sp = d.spr * (0.3 + hash(n + 1.7));
+      const vx = d.v[0] + Math.cos(a) * sp, vz = d.v[2] + Math.sin(a) * sp, vy = d.v[1] * (0.7 + 0.6 * hash(n + 9));
+      let y = d.p[1] + vy * u - 4.9 * u * u; if (y < d.floor) y = d.floor;
+      v.set(d.p[0] + vx * u, y, d.p[2] + vz * u);
+      const sz = d.size * (0.6 + 0.8 * hash(n + 5)) * (1 - Math.pow(u / d.life, 4));
+      s.set(sz, sz * (y > d.floor + 0.01 ? 1.5 : 0.35), sz); q.identity(); m.compose(v, q, s); drops.setMatrixAt(n, m);
+    }
+  }
+  for (; n < NDROP; n++) { m.makeScale(0, 0, 0); drops.setMatrixAt(n, m); }
+  drops.instanceMatrix.needsUpdate = true;
+}
+// poeira (colapso)
+const NDUST = 90;
+const dust = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.5, 0), M(0xD8CFC2), NDUST); dust.frustumCulled = false; scene.add(dust);
+function drawDust(t, list) {
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), s = new THREE.Vector3();
+  let n = 0;
+  for (const d of list) for (let j = 0; j < d.n && n < NDUST; j++, n++) {
+    const u = t - d.t0 - (j % 5) * 0.03, a = hash(n) * Math.PI * 2, sp = d.r * (0.4 + hash(n + 1));
+    if (u < 0 || u > d.life) { m.makeScale(0, 0, 0); dust.setMatrixAt(n, m); continue; }
+    const e = easeOut(u / d.life);
+    v.set(d.p[0] + Math.cos(a) * sp * e, d.p[1] + d.up * e * (0.3 + hash(n + 2)), d.p[2] + Math.sin(a) * sp * e);
+    s.setScalar(d.size * (0.5 + hash(n + 5)) * (0.4 + 0.8 * e) * (1 - Math.pow(u / d.life, 3))); q.setFromEuler(new THREE.Euler(u * 2 + n, n, 0)); m.compose(v, q, s); dust.setMatrixAt(n, m);
+  }
+  for (; n < NDUST; n++) { m.makeScale(0, 0, 0); dust.setMatrixAt(n, m); }
+  dust.instanceMatrix.needsUpdate = true;
+}
+// faíscas (curto na lâmpada)
+const NSP = 30;
+const sparks = new THREE.InstancedMesh(new THREE.BoxGeometry(0.03, 0.03, 0.09), new THREE.MeshBasicMaterial({ color: 0xFFE14A }), NSP); sparks.frustumCulled = false; scene.add(sparks);
+function drawSparks(t, t0, on) {
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), s = new THREE.Vector3(1, 1, 1);
+  for (let i = 0; i < NSP; i++) {
+    const u = ((t - t0) * 1.0 + hash(i) * 0.6) % 0.6;
+    if (!on || t < t0) { m.makeScale(0, 0, 0); sparks.setMatrixAt(i, m); continue; }
+    const a = hash(i + 3) * Math.PI * 2, r = 1.4 * u;
+    v.set(-1.5 + Math.cos(a) * r, yL - 0.63 + 1.0 * u - 4.9 * u * u, 0.2 + Math.sin(a) * r);
+    q.setFromEuler(new THREE.Euler(a, a * 2, 0)); m.compose(v, q, s); sparks.setMatrixAt(i, m);
+  }
+  sparks.instanceMatrix.needsUpdate = true;
+}
+
+// ================= carro popular (~1 t) =================
+const car = new THREE.Group(); scene.add(car);
+{ const body = box(3.6, 0.7, 1.65, M(0xE0383E)); body.position.y = 0.55; car.add(body);
+  const cab = box(2.0, 0.6, 1.5, M(0xE0383E)); cab.position.set(-0.2, 1.15, 0); car.add(cab);
+  const win = box(2.02, 0.42, 1.52, M(0x2A3A4A, { roughness: 0.3 })); win.position.set(-0.2, 1.17, 0); car.add(win);
+  for (const x of [-1.15, 1.15]) for (const z of [-0.78, 0.78]) { const w = cyl(0.3, 0.3, 0.2, 12, M(0x222222)); w.rotation.x = Math.PI / 2; w.position.set(x, 0.3, z); car.add(w); } }
+car.visible = false;
+
+// ================= bonecos =================
+const SKIN = 0xE3B08C;
+function person(o = {}) {
+  const g = new THREE.Group(), P = {};
+  const body = new THREE.Group(); g.add(body); P.body = body;
+  for (const sx of [-1, 1]) { const piv = new THREE.Group(); piv.position.set(sx * 0.11, 0.86, 0); const leg = box(0.17, 0.86, 0.2, M(o.pants ?? 0x2F3A56)); leg.position.y = -0.43; piv.add(leg); const sh = box(0.19, 0.1, 0.28, M(0x3B2A20)); sh.position.set(0, -0.81, 0.04); piv.add(sh); g.add(piv); P[sx < 0 ? "legL" : "legR"] = piv; }
+  const torso = box(0.5, 0.66, 0.28, M(o.shirt ?? 0x3D7CC9)); torso.position.y = 1.19; body.add(torso);
+  if (o.vest !== false) { const vest = box(0.52, 0.5, 0.3, M(0xFF8A1E)); vest.position.y = 1.2; body.add(vest); const stripe = box(0.53, 0.05, 0.31, M(0xF4F4F4)); stripe.position.y = 1.12; body.add(stripe); }
+  for (const sx of [-1, 1]) {
+    const piv = new THREE.Group(); piv.position.set(sx * 0.32, 1.47, 0);
+    const arm = box(0.13, 0.62, 0.15, M(o.shirt ?? 0x3D7CC9)); arm.position.y = -0.31; piv.add(arm);
+    const hand = box(0.12, 0.12, 0.13, M(SKIN)); hand.position.y = -0.66; piv.add(hand);
+    g.add(piv); P[sx < 0 ? "armL" : "armR"] = piv;
+  }
+  const head = new THREE.Group(); head.position.y = 1.68; g.add(head); P.head = head;
+  const hd = new THREE.Mesh(new THREE.SphereGeometry(0.155, 14, 10), M(SKIN)); hd.scale.set(1, 1.15, 1); hd.castShadow = true; head.add(hd);
+  for (const sx of [-1, 1]) { const e = box(0.035, 0.04, 0.02, M(0x111111)); e.position.set(sx * 0.055, 0.03, 0.15); head.add(e); P[sx < 0 ? "eyeL" : "eyeR"] = e; }
+  const mouth = box(0.07, 0.02, 0.02, M(0x7A2E2E)); mouth.position.set(0, -0.06, 0.15); head.add(mouth); P.mouth = mouth;
+  if (o.helmet !== false) {
+    const mus = box(0.14, 0.03, 0.03, M(0x3A2618)); mus.position.set(0, -0.025, 0.155); head.add(mus);
+    const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.175, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), M(0xFFD21F)); helmet.position.y = 0.05; head.add(helmet);
+    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.21, 0.025, 16), M(0xFFD21F)); brim.position.set(0, 0.05, 0.03); head.add(brim);
+  } else { const hair = new THREE.Mesh(new THREE.SphereGeometry(0.165, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2.2), M(o.hair ?? 0x2A1C12)); hair.position.y = 0.03; head.add(hair); }
+  g.userData.P = P; return g;
+}
+const guy = person(); scene.add(guy);
+const P0 = guy.userData.P;
+const plan = box(0.5, 0.36, 0.02, M(0x2F6DB5)); plan.position.set(0, -0.72, 0.12); plan.rotation.x = -0.4; P0.armL.add(plan);
+const balde = new THREE.Group(); { const b = cyl(0.17, 0.13, 0.3, 10, M(0x9AA3AE, { metalness: 0.4 })); b.position.y = -0.15; balde.add(b); } balde.position.set(0, -0.7, 0.05); P0.armR.add(balde);
+const fam = [person({ helmet: false, vest: false, shirt: 0xC0504D, pants: 0x3A3A4A, hair: 0x5A3A22 }), person({ helmet: false, vest: false, shirt: 0x3E9E7A, pants: 0x55443A }), person({ helmet: false, vest: false, shirt: 0xF2C14E, pants: 0x2F3A56, hair: 0x7A4A22 })];
+fam.forEach(f => { scene.add(f); f.visible = false; });
+function pose(P, o) { P.armR.rotation.set(o.rx || 0, 0, o.rz ?? 0.05); P.armL.rotation.set(o.lx || 0, 0, o.lz ?? -0.05); P.head.rotation.set(o.hx || 0, o.hy || 0, o.hz || 0); P.legL.rotation.x = o.ll || 0; P.legR.rotation.x = o.lr || 0; }
+function scared(P) { P.mouth.scale.set(1.5, 3, 1); P.eyeL.scale.set(1.3, 1.6, 1); P.eyeR.scale.set(1.3, 1.6, 1); }
+
+// ================= HUD =================
+const out = document.getElementById("out"), ctx = out.getContext("2d");
+const KEY = new Set(["caixa", "dágua", "mil", "litros", "estourasse", "laje", "anos", "calor", "estalo", "seco", "perigoso", "tonelada", "carro", "popular", "cabeça", "cento", "cinquenta", "quilos", "metro", "quadrado", "seis", "previsto", "parede", "viga", "estourar", "fundo", "inteiro", "lisa", "nivelada", "tijolos", "soltos", "ar", "estica", "racha", "estoura", "segundos", "quarenta", "lâmina", "dois", "centímetros", "meio", "onda", "mureta", "buraco", "minuto", "conduítes", "lâmpadas", "dez", "minutos", "forro", "gesso", "despenca", "semanas", "manchas", "mofo", "fraca", "infiltração", "afunda", "banheiro", "absurda", "brasileiro", "dia", "família", "quatro", "esvazia", "dias", "sério", "engenheiro", "peso", "próxima", "experiência", "comenta"]);
+function shadowText(on) { ctx.shadowColor = on ? "rgba(0,0,0,.5)" : "transparent"; ctx.shadowBlur = on ? 14 : 0; ctx.shadowOffsetY = on ? 2 : 0; }
+const CAPS = (() => {
+  const out = []; let cur = [];
+  const flush = () => { if (cur.length) { out.push({ words: cur.map(w => w.w), s: cur[0].s, e: cur[cur.length - 1].e }); cur = []; } };
+  TL.words.forEach((w, i) => { cur.push(w); const next = TL.words[i + 1]; if (cur.length >= 3 || /[.,?!:…]$/.test(w.w) || !next || next.seg !== w.seg || next.s - w.e > 0.35) flush(); });
+  for (let i = 0; i < out.length; i++) out[i].until = i + 1 < out.length ? Math.min(out[i + 1].s, out[i].e + 0.6) : out[i].e + 0.6;
+  return out;
+})();
+function captions(t) {
+  const c = CAPS.find(c => t >= c.s - 0.05 && t < c.until); if (!c) return;
+  const pop = spring(t - c.s + 0.05, 2.4, 0.55);
+  ctx.save(); ctx.translate(W / 2, 1420); ctx.scale(0.85 + 0.15 * pop, 0.85 + 0.15 * pop);
+  ctx.font = '900 92px "Inter"'; ctx.textBaseline = "middle"; ctx.lineJoin = "round";
+  const words = c.words.map(w => w.toUpperCase()), sp = 26, ws = words.map(w => ctx.measureText(w).width);
+  let total = ws.reduce((a, b) => a + b, 0) + sp * (words.length - 1), scale = Math.min(1, 980 / total);
+  ctx.scale(scale, scale); let x = -total / 2;
+  words.forEach((w, i) => {
+    const raw = c.words[i].toLowerCase().replace(/[^a-zà-ú0-9-]/g, "");
+    ctx.lineWidth = 16; ctx.strokeStyle = "#111"; ctx.strokeText(w, x, 0);
+    ctx.fillStyle = KEY.has(raw) ? "#FFD21F" : "#FFFFFF"; ctx.fillText(w, x, 0); x += ws[i] + sp;
+  });
+  ctx.restore();
+}
+function tag(text, x, y, a, color = "#FFD21F", size = 40) {
+  if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha = clamp(a); ctx.font = `900 ${size}px "Inter"`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.lineJoin = "round";
+  const s = 0.6 + 0.4 * clamp(a); ctx.translate(x, y); ctx.scale(s, s);
+  ctx.lineWidth = Math.max(10, size / 7); ctx.strokeStyle = "#111"; ctx.strokeText(text, 0, 0); ctx.fillStyle = color; ctx.fillText(text, 0, 0); ctx.restore();
+}
+function pill(text, x, y, a, ok) {
+  if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha = clamp(a); ctx.font = '800 34px "Inter"'; const w = ctx.measureText(text).width + 110;
+  x = clamp(x, w / 2 + 30, W - w / 2 - 30);
+  const dy = 14 * (1 - easeOut(a)); y += dy;
+  ctx.fillStyle = "rgba(255,255,255,.95)"; ctx.beginPath(); ctx.roundRect(x - w / 2, y - 34, w, 68, 34); ctx.fill();
+  ctx.fillStyle = ok ? "#1E9E52" : "#E0383E"; ctx.beginPath(); ctx.arc(x - w / 2 + 38, y, 18, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#222"; ctx.textBaseline = "middle"; ctx.fillText(text, x - w / 2 + 70, y + 1);
+  ctx.strokeStyle = "#fff"; ctx.lineWidth = 6; ctx.beginPath();
+  if (ok) { ctx.moveTo(x - w / 2 + 29, y); ctx.lineTo(x - w / 2 + 36, y + 8); ctx.lineTo(x - w / 2 + 48, y - 8); } else { ctx.moveTo(x - w / 2 + 31, y - 7); ctx.lineTo(x - w / 2 + 45, y + 7); ctx.moveTo(x - w / 2 + 45, y - 7); ctx.lineTo(x - w / 2 + 31, y + 7); }
+  ctx.stroke(); ctx.restore();
+}
+function counter(label, value, sub, a, color = "#fff") {
+  if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha = clamp(a); shadowText(true); ctx.fillStyle = "#fff";
+  ctx.font = '800 34px "Inter"'; ctx.letterSpacing = "5px"; ctx.fillText(label, 64, 330); ctx.letterSpacing = "0px";
+  ctx.font = '900 118px "Inter"'; ctx.lineJoin = "round"; ctx.lineWidth = 10; ctx.strokeStyle = "rgba(0,0,0,.55)"; ctx.strokeText(value, 58, 450); ctx.fillStyle = color; ctx.fillText(value, 58, 450);
+  ctx.fillStyle = "#fff"; ctx.font = '800 28px "Inter"'; ctx.letterSpacing = "3px"; ctx.fillText(sub, 64, 500); ctx.restore();
+}
+function stamp(text, a, color = "#E0383E") {
+  if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha = clamp(a); ctx.translate(W - 60, 290); const s = 0.7 + 0.3 * clamp(a); ctx.scale(s, s);
+  ctx.font = '900 52px "Inter"'; ctx.textAlign = "right"; ctx.textBaseline = "middle"; const w = ctx.measureText(text).width + 50;
+  ctx.fillStyle = color; ctx.beginPath(); ctx.roundRect(-w, -38, w, 76, 18); ctx.fill();
+  ctx.fillStyle = "#fff"; ctx.fillText(text, -25, 3); ctx.restore();
+}
+function card(title, value, src, y, a) {
+  if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha = clamp(a); const s = 0.85 + 0.15 * easeOut(a); ctx.translate(W / 2, y); ctx.scale(s, s);
+  ctx.fillStyle = "rgba(255,255,255,.96)"; ctx.beginPath(); ctx.roundRect(-420, -95, 840, 190, 28); ctx.fill();
+  ctx.fillStyle = "#2F3A56"; ctx.beginPath(); ctx.roundRect(-420, -95, 840, 52, [28, 28, 0, 0]); ctx.fill();
+  ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillStyle = "#fff"; ctx.font = '800 28px "Inter"'; ctx.letterSpacing = "3px"; ctx.fillText(title, 0, -68); ctx.letterSpacing = "0px";
+  ctx.fillStyle = "#222"; ctx.font = '900 56px "Inter"'; ctx.fillText(value, 0, 8);
+  ctx.fillStyle = "#777"; ctx.font = '700 24px "Inter"'; ctx.fillText(src, 0, 66); ctx.restore();
+}
+// barras: carga prevista x carga da caixa
+function bars(a, k1, k2) {
+  if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha = clamp(a); const x0 = 64, y0 = 600, wmax = W - 128 - 40;
+  ctx.fillStyle = "rgba(0,0,0,.55)"; ctx.beginPath(); ctx.roundRect(x0 - 16, y0 - 24, wmax + 72, 270, 22); ctx.fill();
+  const row = (y, lab, val, frac, col) => {
+    ctx.fillStyle = "#fff"; ctx.font = '800 30px "Inter"'; ctx.textBaseline = "alphabetic"; ctx.fillText(lab, x0 + 8, y + 22);
+    ctx.fillStyle = "rgba(255,255,255,.18)"; ctx.beginPath(); ctx.roundRect(x0 + 8, y + 36, wmax, 56, 14); ctx.fill();
+    if (frac > 0.005) { ctx.fillStyle = col; ctx.beginPath(); ctx.roundRect(x0 + 8, y + 36, Math.max(28, wmax * frac), 56, 14); ctx.fill(); }
+    ctx.fillStyle = "#111"; ctx.font = '900 34px "Inter"'; if (frac > 0.3) ctx.fillText(val, x0 + 28, y + 76); else { ctx.fillStyle = "#fff"; ctx.fillText(val, x0 + 28 + wmax * frac + 10, y + 76); }
+  };
+  row(y0, "PROJETO DA LAJE (USO)", "~150 kg/m²", (150 / 960) * k1, "#3BC77A");
+  row(y0 + 118, "CAIXA CHEIA NO APOIO", "~950 kg/m²", (950 / 960) * k2, "#FF5A4E");
+  ctx.restore();
+}
+// régua da linha do tempo (contador do episódio)
+const MARKS = ["5 S", "1 MIN", "~10 MIN", "SEMANAS"];
+function ruler(idx, a) {
+  if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha = clamp(a); const x0 = 120, x1 = W - 120, y = 1640;
+  ctx.strokeStyle = "rgba(255,255,255,.55)"; ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke();
+  MARKS.forEach((m, i) => {
+    const x = lerp(x0, x1, i / 3), cur = i === idx, past = i < idx;
+    ctx.fillStyle = cur ? "#FFD21F" : past ? "#FFFFFF" : "rgba(255,255,255,.4)"; ctx.beginPath(); ctx.arc(x, y, cur ? 18 : 11, 0, Math.PI * 2); ctx.fill();
+    ctx.font = `900 ${cur ? 36 : 28}px "Inter"`; ctx.textAlign = "center"; ctx.lineJoin = "round"; ctx.lineWidth = 8; ctx.strokeStyle = "#111";
+    ctx.strokeText(m, x, y + 56); ctx.fillText(m, x, y + 56);
+  });
+  ctx.restore();
+}
+// medidor da caixa (litros) na lateral direita
+function gauge(liters, a, label = "CAIXA") {
+  if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha = clamp(a); const x = W - 150, y0 = 640, h = 560, w = 86;
+  ctx.fillStyle = "rgba(0,0,0,.5)"; ctx.beginPath(); ctx.roundRect(x - 20, y0 - 70, w + 40, h + 150, 22); ctx.fill();
+  ctx.fillStyle = "#fff"; ctx.font = '800 26px "Inter"'; ctx.textAlign = "center"; ctx.fillText(label, x + w / 2, y0 - 30);
+  ctx.strokeStyle = "#fff"; ctx.lineWidth = 5; ctx.beginPath(); ctx.roundRect(x, y0, w, h, 16); ctx.stroke();
+  const f = clamp(liters / 1000); ctx.fillStyle = "#4FA3E8"; ctx.beginPath(); ctx.roundRect(x + 6, y0 + 6 + (h - 12) * (1 - f), w - 12, (h - 12) * f, 10); ctx.fill();
+  ctx.fillStyle = "#FFD21F"; ctx.font = '900 34px "Inter"'; ctx.fillText(`${Math.round(liters)} L`, x + w / 2, y0 + h + 50); ctx.restore();
+}
+function project(v, cam = camera) { const p = new THREE.Vector3(...v).project(cam); return [(p.x + 1) / 2 * W, (1 - p.y) / 2 * H, p.z]; }
+function chevrons(t, pts, a, color = "#FFD21F", gap = 70, speed = 160) {
+  if (a <= 0) return;
+  const sp = pts.map(p => project(p)); const seg = []; let L = 0;
+  for (let i = 1; i < sp.length; i++) { const d = Math.hypot(sp[i][0] - sp[i - 1][0], sp[i][1] - sp[i - 1][1]); seg.push([sp[i - 1], sp[i], L, d]); L += d; }
+  ctx.save(); ctx.globalAlpha = clamp(a); ctx.lineCap = "round"; ctx.lineJoin = "round";
+  for (let d = (t * speed) % gap; d < L; d += gap) {
+    const s = seg.find(s => d >= s[2] && d <= s[2] + s[3]); if (!s) continue;
+    const k = (d - s[2]) / s[3], x = lerp(s[0][0], s[1][0], k), y = lerp(s[0][1], s[1][1], k);
+    const ang = Math.atan2(s[1][1] - s[0][1], s[1][0] - s[0][0]);
+    ctx.save(); ctx.translate(x, y); ctx.rotate(ang);
+    ctx.beginPath(); ctx.moveTo(-14, -18); ctx.lineTo(8, 0); ctx.lineTo(-14, 18);
+    ctx.lineWidth = 16; ctx.strokeStyle = "#111"; ctx.stroke(); ctx.lineWidth = 9; ctx.strokeStyle = color; ctx.stroke(); ctx.restore();
+  }
+  ctx.restore();
+}
+function handle() { ctx.save(); ctx.globalAlpha = 0.9; shadowText(true); ctx.fillStyle = "#fff"; ctx.font = '800 30px "Inter"'; ctx.letterSpacing = "2px"; ctx.textAlign = "right"; ctx.fillText("@to.scale8", W - 56, 210); ctx.restore(); }
+function serie(t) {
+  ctx.save(); shadowText(true); ctx.fillStyle = "rgba(255,255,255,.92)"; ctx.font = '800 28px "Inter"'; ctx.letterSpacing = "4px"; ctx.fillText("E SE...?  ·  EP 13  ·  ENGENHARIA", 64, 210); ctx.restore();
+  ctx.save(); ctx.fillStyle = "rgba(0,0,0,.35)"; ctx.fillRect(0, 0, W, 10); ctx.fillStyle = "#FFD21F"; ctx.fillRect(0, 0, W * clamp(t / DURATION), 10); ctx.restore();
+}
+
+// ================= câmera =================
+function look(a, b, k, cam = camera) { const p = a.p.map((v, i) => lerp(v, b.p[i], k)), q = a.q.map((v, i) => lerp(v, b.q[i], k)); cam.position.set(...p); cam.lookAt(...q); }
+const S = (p, q) => ({ p, q });
+const CUTS = (() => {
+  const c = TL.segs.map(s => s.start);
+  TL.words.forEach((w, i) => { const p = TL.words[i - 1]; if (p && p.seg === w.seg && /[.?!…:]$/.test(p.w)) c.push(w.s - 0.12); });
+  c.sort((a, b) => a - b);
+  const out = [], ends = [...c.slice(1), TL.total];
+  c.forEach((x, i) => { out.push(x); const len = ends[i] - x; if (len > 4.6) { const n = Math.ceil(len / 3.6); for (let k = 1; k < n; k++) out.push(x + len * k / n); } });
+  return out;
+})();
+let SHAKE = 0;
+function cam(t, t0, t1, shots, c = camera) {
+  const cs = CUTS.filter(x => x > t0 + 0.6 && x < t1 - 0.6);
+  let i = 0, s0 = t0, s1 = t1;
+  for (const x of cs) { if (t >= x) { i++; s0 = x; } else { s1 = x; break; } }
+  const [A, B] = shots[i % shots.length], u = prog(t, s0, s1);
+  const k = 0.55 * u + 0.45 * (1 - Math.cos(Math.PI * u)) / 2;
+  const sh = v => v.map((x, j) => x + SHAKE * Math.sin(t * (53 + j * 17)) * (j === 1 ? 0.6 : 1));
+  look(S(sh(A.p), A.q), S(sh(B.p), B.q), k, c);
+  return i;
+}
+const TQ = [TX, yT + 0.65, TZ];
+const ROOF = [S([5.2, 5.9, 6.4], [1.3, 3.7, -0.4]), S([4.4, 5.5, 5.6], [1.3, 3.7, -0.4])];
+const ROOF2 = [S([-2.2, 5.6, 5.2], [2.0, 3.6, -0.6]), S([-1.6, 5.3, 4.6], [2.0, 3.6, -0.6])];
+const ROOFLOW = [S([4.3, 3.5, 1.7], [TX, yT + 0.3, TZ]), S([3.9, 3.45, 1.3], [TX, yT + 0.3, TZ])];
+const TANKC = [S([4.4, 4.4, 2.6], TQ), S([3.9, 4.2, 2.1], TQ)];
+const WIDE = [S([10, 4.6, 17], [0.5, 2.6, 0]), S([8, 4.3, 15.5], [0.5, 2.6, 0])];
+const WIDE2 = [S([-9, 6.5, 16], [0.5, 2.8, 0]), S([-7.2, 6.0, 14.5], [0.5, 2.8, 0])];
+const FRONT = [S([0.4, 3.4, 16.5], [0.4, 2.4, 0]), S([0.4, 3.1, 14.8], [0.4, 2.4, 0])];
+const HIGH = [S([1.0, 15.5, 10.5], [0.3, 3.0, -0.3]), S([0.6, 14.0, 9.4], [0.3, 3.0, -0.3])];
+const HIGH2 = [S([-6, 12, 9], [0.4, 3.0, -0.3]), S([-5, 11, 8], [0.4, 3.0, -0.3])];
+const SALA = [S([-0.2, 1.5, 6.4], [-1.4, 1.9, -0.6]), S([-0.4, 1.45, 5.5], [-1.4, 1.9, -0.6])];
+const SALA2 = [S([-3.2, 1.3, 5.6], [-0.8, 1.9, -0.8]), S([-2.9, 1.3, 4.9], [-0.8, 1.9, -0.8])];
+const LAMP = [S([0.3, 1.3, 2.8], [-1.5, 2.2, 0.1]), S([0.1, 1.35, 2.3], [-1.5, 2.2, 0.1])];
+const BANHO = [S([3.7, 1.6, 6.4], [2.4, 1.8, -0.8]), S([3.4, 1.5, 5.6], [2.4, 1.8, -0.8])];
+
+// ================= seek =================
+window.seek = function (t) {
+  const seg = TL.segs.find(s => t >= s.start && t < s.end) || TL.segs[TL.segs.length - 1];
+  const lt = t - seg.start;
+  SHAKE = 0;
+  // padrões
+  guy.visible = true; guy.position.set(-0.7, ST, 1.0); guy.rotation.set(0, 0.3, 0); guy.scale.setScalar(1);
+  pose(P0, { rx: -0.1, rz: 0.08 }); P0.mouth.scale.set(1, 1, 1); P0.eyeL.scale.set(1, 1, 1); P0.eyeR.scale.set(1, 1, 1);
+  plan.visible = false; balde.visible = false; fam.forEach(f => { f.visible = false; pose(f.userData.P, {}); });
+  car.visible = false; baseOk.visible = false; bricks.forEach(b => b.visible = true);
+  tank.visible = true; tank.position.set(TX, yT + BRH, TZ); tank.rotation.set(0, 0, 0); tankMat.emissive.setHex(0); tankMat.transparent = false; tankMat.opacity = 1;
+  slabA.visible = true; halfL.rotation.set(0, 0, 0); halfR.rotation.set(0, 0, 0); cracksTop.visible = false; cracksTop.children.forEach(c => c.scale.z = 1);
+  matSlab.emissive.setHex(0); matBan.emissive.setHex(0); matOut.emissive.setHex(0);
+  sheet.visible = false; front.visible = false; puddle.visible = false; mofo.forEach(m => m.visible = false);
+  FORRO.forEach(f => { f.mesh.visible = true; f.mesh.position.copy(f.pos); f.mesh.rotation.set(0, 0, 0); f.mt.color.setHex(0xF6F4EE); });
+  lampMat.emissiveIntensity = 0.9; plSala.intensity = 10; plBan.intensity = 7; lampG.visible = true;
+  scene.background.setHex(0x8FC8EE); hemi.intensity = 1.35; sun.intensity = 2.5; sun.color.setHex(0xFFE7C2); hemi.color.setHex(0xFFF6E6);
+  let tk = { bulge: 0, squash: 0, crack: 0 };
+  const dl = [], dd = []; const hud = []; const post = []; let spk = null;
+  const clock = (h, a = 1, c) => hud.push(["stamp", h, a, c]);
+  const water = (r, y = yT + 0.03) => { sheet.visible = true; sheet.scale.setScalar(Math.max(0.01, r)); sheet.position.set(TX, y, TZ); };
+  const wave = (r, a) => { if (a <= 0) return; front.visible = true; front.scale.setScalar(Math.max(0.01, r)); front.position.set(TX, yT + 0.045, TZ); FOAM.opacity = 0.9 * a; };
+
+  if (seg.id === "hook") {
+    const tEla = ph("hook", 1), tAte = ph("hook", 2), tEs = wordTime("hook", "estalo") ?? seg.end - 1.2;
+    scene.background.setHex(0xF2C48A); sun.color.setHex(0xFFC98A); hemi.color.setHex(0xFFE2BC);
+    // mascote chega pulando na laje (arco + squash) e enxuga o suor
+    const k = spring(lt - 0.05, 1.3, 0.55), arc = Math.sin(Math.PI * clamp(lt / 0.7));
+    guy.position.set(lerp(-1.6, 0.9, easeOut(lt / 0.7)), yT + 0.7 * arc, 0.6); guy.rotation.y = 0.5;
+    guy.scale.set(1 + 0.12 * (1 - k) * (lt < 0.9 ? 1 : 0), 1 - 0.12 * Math.sin(Math.PI * clamp((lt - 0.62) / 0.25)), 1);
+    pose(P0, { rx: -0.2, lx: -2.4 + 0.3 * Math.sin(t * 9), lz: -0.3, hx: -0.2 });
+    tank.rotation.z = 0.01 * Math.sin(t * 3);
+    tk.bulge = 0.05;
+    if (t > tEs) { tk.crack = easeOut(prog(t, tEs, tEs + 0.35)); tk.bulge = 0.09; scared(P0); pose(P0, { rx: -2.6, rz: 0.4, lx: -2.6, lz: -0.4, hx: 0.1 }); guy.position.set(lerp(0.7, -0.6, easeOut(prog(t, tEs + 0.2, tEs + 0.8))), yT + 0.35 * Math.sin(Math.PI * prog(t, tEs + 0.2, tEs + 0.8)), 0.6);
+      dd.push({ t0: tEs + 0.15, n: 40, p: [TX + 0.5, yT + 0.45, TZ + 0.5], v: [1.6, 1.6, 1.6], spr: 0.3, size: 0.06, life: 1.6, floor: yT + 0.03, stag: 0.02 });
+      water(0.5 + 1.2 * easeOut(prog(t, tEs + 0.3, tEs + 2.5)));
+    }
+    if (t < tEla - 0.12) cam(t, seg.start, tEla - 0.12, [ROOF]);
+    else if (t < tAte - 0.12) cam(t, tEla - 0.12, tAte - 0.12, [[S([12, 2.0, 19], [0.5, 3.2, 0]), S([10.5, 2.3, 17.5], [0.5, 3.2, 0])], ROOF2]);
+    else if (t < tEs - 0.1) cam(t, tAte - 0.12, tEs - 0.1, [ROOFLOW]);
+    else { SHAKE = 0.05 * Math.exp(-(t - tEs) * 3); cam(t, tEs - 0.1, seg.end, [TANKC]); }
+    if (t > tEla - 0.12 && t < tEs) hud.push(["counter", "NA LAJE HÁ", "8 ANOS", "SOL E CHUVA TODO DIA", clamp((t - tEla) / 0.3), "#FFD21F"]);
+    if (t > tAte - 0.12) clock("15:00 · CALOR", clamp((t - tAte) / 0.25), "#E07A1E");
+    if (t > tEs) post.push(["tagS", "CRAC!", W / 2, 1060, clamp((t - tEs) / 0.12) * (1 - prog(t, tEs + 1.3, tEs + 1.6)), 120]);
+  } else if (seg.id === "peso") {
+    const tMil = ph("peso", 1), tE = ph("peso", 2), tTo = wordTime("peso", "tonelada") ?? tMil + 1, tCa = wordTime("peso", "carro") ?? tE + 0.6;
+    guy.position.set(-0.6, ST, 1.0); guy.rotation.y = 0.2; pose(P0, { rx: -0.2, lz: -0.3, hx: -0.55 }); P0.mouth.scale.set(1.2, 2, 1);
+    if (t < tMil - 0.12) { cam(t, seg.start, tMil - 0.12, [SALA]); hud.push(["pill", "1.000 L EM CIMA DO SEU TETO", 500, 640, clamp((t - seg.start - 0.3) / 0.3), false]); }
+    else if (t < tE - 0.12) {
+      cam(t, tMil - 0.12, tE - 0.12, [[S([5.4, 5.2, 6.0], TQ), S([4.8, 5.0, 5.3], TQ)], FRONT]);
+      const n = 1000 * easeOut(prog(t, tMil, tTo + 0.5));
+      hud.push(["counter", "PESO DA CAIXA CHEIA", `~${Math.round(n)} kg`, "1 LITRO DE ÁGUA = 1 kg", clamp((t - tMil) / 0.3), "#FFD21F"]);
+      tankMat.emissive.setRGB(0.25 * (0.6 + 0.4 * Math.sin(t * 7)), 0.1, 0);
+    } else {
+      car.visible = true; const sp = spring(t - tCa + 0.25, 1.4, 0.5);
+      car.position.set(-1.6, yT + 9 * (1 - sp), 0.0); car.rotation.set(0, 0.25, 0.04 * (1 - sp));
+      if (t > tCa + 0.1) { SHAKE = 0.05 * Math.exp(-(t - tCa - 0.1) * 3); }
+      guy.position.set(-0.4, ST, 1.4); scared(P0); pose(P0, { rx: -2.7, rz: 0.3, lx: -2.7, lz: -0.3, hx: -0.6 });
+      cam(t, tE - 0.12, seg.end, [[S([1.2, 2.6, 13.5], [-0.8, 3.0, 0]), S([1.0, 2.4, 12.2], [-0.8, 3.0, 0])], [S([-5.5, 1.2, 9], [-1.2, 3.2, 0]), S([-5.0, 1.1, 8.2], [-1.2, 3.2, 0])]]);
+      hud.push(["counter", "= 1 CARRO POPULAR", "~1 t", "1.000 L DE ÁGUA", 1, "#FFD21F"]);
+      if (t > tCa + 0.1) post.push(["tagS", "TUUUM!", W / 2, 1060, clamp((t - tCa - 0.1) / 0.12) * (1 - prog(t, tCa + 1.2, tCa + 1.5)), 120]);
+    }
+  } else if (seg.id === "laje") {
+    const tA = ph("laje", 1), tM = ph("laje", 2), tP = ph("laje", 3), tCe = wordTime("laje", "cento") ?? seg.start + 1, tSe = wordTime("laje", "seis") ?? tM + 0.3, tPa = wordTime("laje", "parede") ?? tP + 1.5, tVi = wordTime("laje", "viga") ?? tP + 2.5;
+    guy.position.set(0.0, yT, 1.3); guy.rotation.y = 0.4; plan.visible = true; pose(P0, { rx: -0.2, lx: -1.2, lz: -0.1, hx: 0.05 });
+    if (t < tA - 0.12) {
+      cam(t, seg.start, tA - 0.12, [[S([-2.5, 5.4, 6.0], [0.0, 3.0, -0.2]), S([-1.8, 5.1, 5.3], [0.0, 3.0, -0.2])], ROOF]);
+      matSlab.emissive.setRGB(0.15 * easeOut(prog(t, tCe, tCe + 0.4)), 0.3 * easeOut(prog(t, tCe, tCe + 0.4)), 0.12 * easeOut(prog(t, tCe, tCe + 0.4)));
+      hud.push(["card", "CARGA DE USO · RESIDÊNCIA", "~150 kg por m²", "NBR 6120: 1,5 kN/m² (pessoas e móveis)", 1160, clamp((t - tCe) / 0.3)]);
+    } else if (t < tP - 0.12) {
+      cam(t, tA - 0.12, tP - 0.12, [TANKC, [S([6.2, 2.2, 5.6], [2.3, 3.0, -0.5]), S([5.6, 2.1, 5.0], [2.3, 3.0, -0.5])]]);
+      post.push(["chev", [[TX, yT + 0.8, TZ + 0.2], [TX, yT + 0.1, TZ + 0.2], [XP + 0.05, yT + 0.1, TZ + 0.2], [XP + 0.05, ST + 0.2, TZ + 0.2]], clamp((t - tA) / 0.4), "#FF5A4E"]);
+      post.push(["chev", [[TX, yT + 0.1, TZ + 0.2], [X1 - 0.05, yT + 0.1, TZ + 0.2], [X1 - 0.05, ST + 0.2, TZ + 0.2]], clamp((t - tA) / 0.4), "#FF5A4E"]);
+      hud.push(["bars", 1, clamp((t - tA) / 0.3), 1, easeOut(prog(t, tA + 0.3, tA + 1.5))]);
+      if (t > tM) { tankMat.emissive.setRGB(0.35 * (0.6 + 0.4 * Math.sin(t * 9)), 0.05, 0); post.push(["tagW", "6×", [TX, yT + 1.6, TZ], clamp((t - tSe) / 0.15), 120]); }
+    } else {
+      cam(t, tP - 0.12, seg.end, [[S([3.0, 4.0, 10.5], [2.0, 2.6, -0.4]), S([2.8, 3.8, 9.4], [2.0, 2.6, -0.4])], FRONT]);
+      // a caixa "fantasma" desliza para cima da parede (x = 1,0)
+      const k = easeOut(prog(t, tPa - 0.2, tPa + 0.5));
+      tank.position.x = lerp(TX, XP, k); tankMat.transparent = true; tankMat.opacity = 0.6 + 0.4 * (1 - k);
+      bricks.forEach(b => b.visible = k < 0.5);
+      matBan.emissive.setRGB(0.1 * k, 0.45 * k, 0.15 * k);
+      if (k > 0.5) post.push(["chev", [[XP, yT + 1.3, TZ + 0.2], [XP, ST + 0.2, TZ + 0.2]], clamp((t - tPa - 0.2) / 0.4), "#3BC77A"]);
+      hud.push(["pill", "NO MEIO DA LAJE", 330, 640, clamp((t - tP) / 0.3), false]);
+      if (t > tPa) hud.push(["pill", "EM CIMA DE PAREDE", 360, 730, clamp((t - tPa) / 0.3), true]);
+      if (t > tVi) hud.push(["pill", "OU DE VIGA (PROJETO)", 380, 820, clamp((t - tVi) / 0.3), true]);
+    }
+  } else if (seg.id === "base") {
+    const tO = ph("base", 1), tMa = ph("base", 2), tF = ph("base", 3), tTi = wordTime("base", "tijolos") ?? tMa + 1, tEs = wordTime("base", "estica") ?? tF + 1.5, tRa = wordTime("base", "racha") ?? tF + 2.5;
+    guy.position.set(0.6, yT, 1.2); guy.rotation.y = 0.7; plan.visible = true; pose(P0, { rx: -0.2, lx: -1.2, hx: 0.1 });
+    if (t < tO - 0.12) { cam(t, seg.start, tO - 0.12, [TANKC]); tk.bulge = 0.04; }
+    else if (t < tMa - 0.12) {
+      bricks.forEach(b => b.visible = false); baseOk.visible = true; tank.position.y = yT + 0.12;
+      cam(t, tO - 0.12, tMa - 0.12, [[S([4.6, 3.9, 2.4], [TX, yT + 0.3, TZ]), S([4.2, 3.8, 2.0], [TX, yT + 0.3, TZ])], ROOF]);
+      hud.push(["card", "MANUAL DO FABRICANTE", "FUNDO 100% APOIADO", "base rígida, plana, nivelada · sem grade ou cruzeta", 1160, clamp((t - tO - 0.2) / 0.3)]);
+      hud.push(["pill", "BASE LISA E NIVELADA", 380, 640, clamp((t - tO - 0.5) / 0.3), true]);
+    } else {
+      const kb = easeOut(prog(t, tEs - 0.3, tEs + 0.8));
+      tk.bulge = 0.05 + 0.12 * kb; if (t > tRa) tk.crack = easeOut(prog(t, tRa, tRa + 0.3));
+      bricks.forEach((b, i) => { b.rotation.z = (i % 2 ? 1 : -1) * 0.05 * kb; });
+      if (t < tF - 0.12) cam(t, tMa - 0.12, tF - 0.12, [ROOFLOW, TANKC]);
+      else cam(t, tF - 0.12, seg.end, [[S([TX + 1.9, yT + 0.35, TZ + 1.4], [TX, yT + 0.15, TZ]), S([TX + 1.6, yT + 0.33, TZ + 1.2], [TX, yT + 0.15, TZ])], ROOFLOW]);
+      if (t > tTi) hud.push(["pill", "TIJOLOS SOLTOS", 330, 640, clamp((t - tTi) / 0.3), false]);
+      if (t > tF) hud.push(["pill", "FUNDO NO AR: ~1 t PUXANDO", 470, 730, clamp((t - tF) / 0.3), false]);
+      if (t > tEs) post.push(["chev", [[TX, yT + 0.25, TZ + 0.6], [TX, yT + 0.02, TZ + 0.6]], clamp((t - tEs) / 0.3), "#FF5A4E", 40, 90]);
+      if (t > tRa) post.push(["tagS", "CREC!", W / 2, 1060, clamp((t - tRa) / 0.12) * (1 - prog(t, tRa + 1.0, tRa + 1.3)), 110]);
+    }
+  } else if (seg.id === "estouro") {
+    const tE = wordTime("estouro", "estoura") ?? seg.start + 0.6, tU = ph("estouro", 1), tN = ph("estouro", 2), tLa = wordTime("estouro", "lâmina") ?? tN + 2;
+    const tB = tE + 0.25;
+    tk.crack = t < tB ? 1 : 1 + easeOut(prog(t, tB, tB + 0.4)); tk.bulge = 0.16; tk.squash = easeOut(prog(t, tB, tB + 3.5));
+    const r = t < tB ? 0.6 : lerp(0.6, 6.0, easeOut(prog(t, tB, tB + 3.4)));
+    water(r); wave(r * 1.02, t > tB ? 1 - prog(t, tB + 3.0, tB + 3.6) : 0);
+    if (t > tB) dd.push({ t0: tB, n: 120, p: [TX + 0.45, yT + 0.5, TZ + 0.45], v: [2.4, 2.2, 2.4], spr: 1.2, size: 0.09, life: 1.4, floor: yT + 0.03, stag: 0.012 });
+    guy.position.set(-0.6, ST, 1.0); guy.rotation.y = 0.3; scared(P0); pose(P0, { rx: -2.6, rz: 0.3, lx: -2.6, lz: -0.3, hx: -0.6 });
+    if (t > tB) SHAKE = 0.06 * Math.exp(-(t - tB) * 2);
+    if (t < tU - 0.12) cam(t, seg.start, tU - 0.12, [TANKC]);
+    else if (t < tN - 0.12) cam(t, tU - 0.12, tN - 0.12, [ROOF, [S([1.0, 1.4, 5.8], [-1.0, 2.6, -0.5]), S([0.8, 1.4, 5.2], [-1.0, 2.6, -0.5])]]);
+    else cam(t, tN - 0.12, seg.end, [HIGH, HIGH2]);
+    if (t > tB) post.push(["tagS", "BUUUSH!", W / 2, 1060, clamp((t - tB) / 0.12) * (1 - prog(t, tB + 1.4, tB + 1.7)), 130]);
+    if (t > tU - 0.12) { const n = 1000 * easeOut(prog(t, tB, tB + 3.4)); hud.push(["counter", "ÁGUA SOLTA NA LAJE", `${Math.round(n)} L`, "EM POUCOS SEGUNDOS", clamp((t - tU) / 0.3), "#4FC3FF"]); }
+    if (t > tN) hud.push(["card", "1.000 L ÷ 40 m² DE LAJE", "LÂMINA DE 2,5 cm", "laje de 8 m × 5 m · ilustração", 1160, clamp((t - tLa) / 0.3)]);
+  } else if (seg.id === "tempo") {
+    const t1 = ph("tempo", 1), t2 = ph("tempo", 2), t3 = ph("tempo", 3), tLa = wordTime("tempo", "lâmpadas") ?? t1 + 2, tDe = wordTime("tempo", "despenca") ?? t2 + 3, tMo = wordTime("tempo", "mofo") ?? t3 + 2;
+    tk.crack = 2; tk.squash = 1; tk.bulge = 0.16;
+    const idx = t < t1 ? 0 : t < t2 ? 1 : t < t3 ? 2 : 3;
+    hud.push(["ruler", idx, clamp((t - seg.start) / 0.3)]);
+    guy.position.set(-0.4, ST, 1.6); guy.rotation.y = 0.2;
+    if (idx === 0) {
+      water(6); const wr = lerp(2.0, 5.5, easeOut(prog(t, seg.start, t1 - 0.3))); wave(wr, 1 - prog(t, t1 - 0.8, t1 - 0.2));
+      dd.push({ t0: seg.start + 0.6, n: 40, p: [0, yT + 0.4, Z1 + 0.05], v: [0, 2.0, 0.4], spr: 2.2, size: 0.08, life: 1.0, floor: yT + 0.03 });
+      dd.push({ t0: seg.start + 0.9, n: 30, p: [X0 + 0.2, yT + 0.4, 0], v: [0.3, 2.0, 0], spr: 1.6, size: 0.08, life: 1.0, floor: yT + 0.03 });
+      // redemoinho no furo do conduíte
+      post.push(["tagW", "GLUB", [-1.5, yT + 0.2, 0.2], clamp((t - seg.start - 1.2) / 0.2), 70]);
+      cam(t, seg.start, t1 - 0.12, [HIGH2, [S([-4.0, 5.2, 4.6], [-1.5, 3.0, 0.2]), S([-3.4, 5.0, 4.0], [-1.5, 3.0, 0.2])]]);
+      clock("+5 SEGUNDOS", clamp((t - seg.start - 0.2) / 0.25));
+      hud.push(["pill", "ONDA BATE NA MURETA", 380, 640, clamp((t - seg.start - 0.4) / 0.3), false]);
+      if (t > seg.start + 1.2) hud.push(["pill", "ÁGUA ACHA O FURO", 340, 730, clamp((t - seg.start - 1.2) / 0.3), false]);
+    } else if (idx === 1) {
+      water(6, yT + 0.025);
+      dd.push({ t0: t1, n: 24, p: [-1.5, yL - 0.6, 0.2], v: [0, -0.5, 0], spr: 0.05, size: 0.05, life: 0.75, floor: ST + 0.01, loop: 0.75 });
+      dd.push({ t0: t1, n: 16, p: [-2.6, yL - 0.12, -0.8], v: [0, -0.3, 0], spr: 0.04, size: 0.05, life: 0.8, floor: ST + 0.01, loop: 0.8 });
+      puddle.visible = true; puddle.position.set(-1.5, ST + 0.02, 0.2); puddle.scale.setScalar(0.2 + 0.5 * easeOut(prog(t, t1, t2)));
+      const fl = t > tLa ? (Math.sin(t * 37) > 0.2 ? 1 : 0.05) : 1; lampMat.emissiveIntensity = 0.9 * fl; plSala.intensity = 10 * fl;
+      spk = t > tLa ? tLa : null;
+      scared(P0); pose(P0, { rx: -0.3, lx: -1.6, lz: -0.2, hx: -0.5 }); guy.position.set(-2.9, ST, 1.1); guy.rotation.y = 1.1;
+      cam(t, t1 - 0.12, t2 - 0.12, [LAMP, SALA2]);
+      clock("+1 MINUTO", clamp((t - t1) / 0.25));
+      hud.push(["pill", "ÁGUA NOS FIOS", 320, 640, clamp((t - t1 - 0.3) / 0.3), false]);
+      if (t > tLa) { hud.push(["pill", "DESLIGUE O DISJUNTOR", 380, 730, clamp((t - tLa - 0.4) / 0.3), true]); post.push(["tagW", "BZZT!", [-1.5, yL - 0.4, 0.2], clamp((t - tLa) / 0.12) * (0.7 + 0.3 * Math.sin(t * 30)), 90]); }
+    } else if (idx === 2) {
+      water(6, yT + 0.02); lampMat.emissiveIntensity = 0; plSala.intensity = 2; hemi.intensity = 1.1;
+      const kw = easeOut(prog(t, t2, tDe));
+      FORRO.forEach(f => {
+        const c = Math.hypot(f.ix - 2, f.iz - 2.4), wet = clamp(kw * 1.4 - c * 0.18);
+        f.mt.color.setRGB(lerp(0.96, 0.62, wet), lerp(0.95, 0.58, wet), lerp(0.92, 0.48, wet));
+        f.mesh.position.y = f.pos.y - 0.12 * wet * (c < 2 ? 1 : 0.4);
+        if (t > tDe && c < 2.0) { const u = t - tDe - c * 0.08; if (u > 0) { const yy = Math.max(ST + 0.08 + (Math.abs(f.pos.x + 1.6) < 1.2 && f.pos.z < -1.4 ? 0.5 : 0), f.mesh.position.y - 4.9 * u * u); f.mesh.position.y = yy; f.mesh.rotation.set((hash(f.i) - 0.5) * 0.6 * clamp(u * 3), 0, (hash(f.i + 3) - 0.5) * 0.6 * clamp(u * 3)); } }
+      });
+      if (t > tDe) { dl.push({ t0: tDe + 0.35, n: 30, p: [-1.5, ST + 0.3, 0.2], r: 2.5, up: 0.8, h: 0.5, size: 0.25, life: 1.6 }); SHAKE = 0.04 * Math.exp(-(t - tDe - 0.3) * 3); }
+      dd.push({ t0: t2, n: 30, p: [-1.5, yL - 0.2, 0.2], v: [0, -0.3, 0], spr: 0.6, size: 0.05, life: 0.8, floor: ST + 0.01, loop: 0.8 });
+      puddle.visible = true; puddle.position.set(-1.5, ST + 0.02, 0.2); puddle.scale.setScalar(0.8 + 0.6 * kw);
+      guy.position.set(1.8, ST, 2.2); guy.rotation.y = -0.6; scared(P0); pose(P0, { rx: -2.6, rz: 0.4, lx: -2.6, lz: -0.4, hx: -0.5 });
+      if (t > tDe) guy.position.x = lerp(1.8, 2.6, easeOut(prog(t, tDe, tDe + 0.5)));
+      cam(t, t2 - 0.12, t3 - 0.12, [SALA, [S([-2.5, 0.8, 5.2], [-1.4, 2.4, -0.4]), S([-2.2, 0.8, 4.6], [-1.4, 2.4, -0.4])], SALA2]);
+      clock("~10 MINUTOS", clamp((t - t2) / 0.25));
+      hud.push(["pill", "FORRO DE GESSO ENCHARCA", 440, 640, clamp((t - t2 - 0.3) / 0.3), false]);
+      if (t > tDe) { hud.push(["pill", "E DESPENCA", 290, 730, clamp((t - tDe) / 0.3), false]); post.push(["tagS", "PLOFT!", W / 2, 1060, clamp((t - tDe - 0.3) / 0.12) * (1 - prog(t, tDe + 1.4, tDe + 1.7)), 120]); }
+    } else {
+      // semanas depois: forro caído (removido), mofo e manchas
+      FORRO.forEach(f => { const c = Math.hypot(f.ix - 2, f.iz - 2.4); if (c < 2.0) f.mesh.visible = false; else f.mt.color.setRGB(0.7, 0.66, 0.56); });
+      mofo.forEach((m, k) => { m.visible = true; m.scale.setScalar(0.05 + 0.95 * easeOut(prog(t, t3 + 0.2 + k * 0.12, t3 + 1.2 + k * 0.12))); });
+      lampG.visible = true; lampMat.emissiveIntensity = 0; plSala.intensity = 4;
+      guy.position.set(-0.8, ST, 1.4); guy.rotation.y = -0.1; pose(P0, { rx: -0.2, lx: -2.3, lz: -0.2, hx: -0.4 }); P0.mouth.scale.set(1.3, 0.6, 1);
+      cam(t, t3 - 0.12, seg.end, [SALA, SALA2]);
+      clock("+SEMANAS", clamp((t - t3) / 0.25), "#5E6B44");
+      if (t > tMo) hud.push(["pill", "MANCHAS E MOFO", 330, 640, clamp((t - tMo) / 0.3), false]);
+    }
+  } else if (seg.id === "colapso") {
+    const tAn = ph("colapso", 1), tA = ph("colapso", 2), tAf = wordTime("colapso", "afunda") ?? tA + 0.4, tRa = wordTime("colapso", "racha") ?? tAf + 0.8, tDe = wordTime("colapso", "desce") ?? tRa + 0.8;
+    tk.crack = 2; tk.squash = 0.4; tk.bulge = 0.16;
+    scene.background.setHex(0xE7A97E); sun.color.setHex(0xFFC890);
+    if (t < tAn - 0.12) {
+      cam(t, seg.start, tAn - 0.12, [[S([0.4, 3.0, 12.0], [1.8, 2.6, -0.4]), S([0.6, 2.9, 10.8], [1.8, 2.6, -0.4])]]);
+      matSlab.emissive.setRGB(0.4 * (0.6 + 0.4 * Math.sin(t * 8)), 0.05, 0); water(6, yT + 0.03);
+    } else if (t < tA - 0.12) {
+      water(6, yT + 0.03); cracksTop.visible = true; cracksTop.children.forEach((c, k) => c.scale.z = clamp(prog(t, tAn + k * 0.3, tAn + 0.6 + k * 0.3)));
+      cam(t, tAn - 0.12, tA - 0.12, [TANKC, ROOF2]);
+      hud.push(["counter", "EM CIMA DA LAJE", "~1 t", "+ ÁGUA + ANOS DE INFILTRAÇÃO", clamp((t - tAn) / 0.3), "#FF5A4E"]);
+      matSlab.emissive.setRGB(0.3, 0.04, 0);
+    } else {
+      cracksTop.visible = true;
+      const sag = 0.1 * easeOut(prog(t, tAf - 0.1, tAf + 0.6)), brk = easeIn(prog(t, tRa, tRa + 0.7)), ang = sag + 0.6 * brk;
+      halfL.rotation.z = -ang; halfR.rotation.z = ang;
+      cracksTop.visible = brk < 0.05;
+      // caixa desce: acompanha o meio da laje, depois cai até o chão do banheiro
+      const midDrop = 1.5 * Math.sin(ang);
+      const fall = t > tDe ? Math.min(1, 4.9 * Math.pow(t - tDe, 2) / (yT - ST)) : 0;
+      tank.position.y = lerp(yT + BRH - midDrop, ST + 0.05, fall);
+      tank.rotation.z = 0.25 * brk * (1 - fall * 0.5); bricks.forEach((b, i) => { b.visible = brk < 0.3; b.position.y = yT + BRH / 2 - midDrop; });
+      if (brk < 0.05) water(6, yT + 0.03 - 0.6 * sag); else { sheet.visible = false; }
+      if (brk > 0.05) dd.push({ t0: tRa + 0.1, n: 90, p: [TX, yT - 0.2, TZ], v: [0, -0.5, 0], spr: 1.0, size: 0.1, life: 1.1, floor: ST + 0.02, loop: 1.1 });
+      puddle.visible = brk > 0.2; puddle.position.set(TX, ST + 0.02, TZ); puddle.scale.setScalar(0.5 + 1.0 * brk);
+      if (t > tRa + 0.3) dl.push({ t0: tRa + 0.3, n: 40, p: [TX, yT - 0.4, TZ], r: 3, up: 1.6, h: 1, size: 0.45, life: 2.4 });
+      if (t > tDe + 0.4) dl.push({ t0: tDe + 0.45, n: 30, p: [TX, ST + 0.4, TZ], r: 2.4, up: 1.2, h: 1, size: 0.4, life: 2.0 });
+      if (t > tRa) SHAKE = 0.12 * Math.exp(-(t - tRa) * 1.2);
+      guy.position.set(-1.6, ST, 1.6); guy.rotation.y = 0.7; scared(P0);
+      if (t > tRa) { const k = prog(t, tRa, tRa + 1.6); guy.position.set(lerp(-1.6, -3.0, easeOut(k)), ST, lerp(1.6, 2.4, easeOut(k))); const p2 = Math.sin(t * 16); pose(P0, { rx: 1.0 * p2, lx: -1.0 * p2, ll: -0.7 * p2, lr: 0.7 * p2, hx: -0.2 }); }
+      else pose(P0, { rx: -2.6, rz: 0.3, lx: -2.6, lz: -0.3, hx: -0.5 });
+      cam(t, tA - 0.12, seg.end, [BANHO, [S([5.5, 2.4, 9.5], [2.2, 2.0, -0.6]), S([5.0, 2.2, 8.6], [2.2, 2.0, -0.6])], FRONT]);
+      if (t > tAf) hud.push(["pill", "LAJE AFUNDA NO MEIO", 400, 640, clamp((t - tAf) / 0.3), false]);
+      if (t > tRa) { post.push(["tagS", "CRAAACK!", W / 2, 1000, clamp((t - tRa) / 0.12) * (1 - prog(t, tRa + 1.2, tRa + 1.5)), 120]); hud.push(["pill", "RACHA E CEDE", 320, 730, clamp((t - tRa) / 0.3), false]); }
+      if (t > tDe + 0.4) post.push(["tagS", "BRUUUM!", W / 2, 1060, clamp((t - tDe - 0.4) / 0.12) * (1 - prog(t, tDe + 1.8, tDe + 2.1)), 130]);
+    }
+  } else if (seg.id === "virada") {
+    const t1 = ph("virada", 1), t2 = ph("virada", 2), t3 = ph("virada", 3), tFa = wordTime("virada", "família") ?? t3 + 0.5, tDo = wordTime("virada", "dois") ?? seg.end - 1;
+    tank.position.set(TX, yT + 0.12, TZ); baseOk.visible = true; bricks.forEach(b => b.visible = false);
+    if (t < t1 - 0.12) { cam(t, seg.start, t1 - 0.12, [WIDE]); hud.push(["gauge", 1000, clamp((t - seg.start - 0.2) / 0.3)]); }
+    else if (t < t2 - 0.12) { cam(t, t1 - 0.12, t2 - 0.12, [[S([5.4, 5.6, 5.8], TQ), S([4.8, 5.3, 5.2], TQ)]]); hud.push(["gauge", 1000, 1]); post.push(["tagW", "1.000 L", [TX, yT + 1.7, TZ], clamp((t - t1) / 0.2), 90]); }
+    else {
+      const ts = t2 - 0.12, k = prog(t, t3, seg.end - 0.3);
+      hud.push(["gauge", 1000 * (1 - easeOut(k) * 0.98), 1]);
+      if (t < t3 - 0.12) {
+        guy.position.set(-0.8, ST, 0.9); guy.rotation.y = 0.2; pose(P0, { rx: -1.4, rz: 0.1, hx: 0.1 }); balde.visible = true;
+        cam(t, ts, t3 - 0.12, [SALA2]);
+        hud.push(["card", "CONSUMO MÉDIO NO BRASIL", "~150 L POR PESSOA/DIA", "SNIS · Ministério das Cidades", 1160, clamp((t - t2 - 0.2) / 0.3)]);
+      } else {
+        fam.forEach((f, i) => { f.visible = true; const sp = spring(t - tFa + 0.1 - i * 0.18, 1.6, 0.55); const pos = [[-2.3, 0.9], [-1.4, 1.5], [0.0, 1.6]][i]; f.position.set(pos[0], ST + 0.4 * (1 - sp) * (sp < 1 ? 1 : 0), pos[1]); f.scale.setScalar(i ? 0.68 : 0.97); f.rotation.y = 0.2; pose(f.userData.P, { rz: 0.3 + 0.2 * Math.sin(t * 6 + i), lz: -0.3 }); });
+        guy.position.set(1.4, ST, 1.4); guy.rotation.y = -0.2; pose(P0, { rz: 0.3, lz: -0.3, hx: 0 });
+        cam(t, t3 - 0.12, seg.end, [[S([-0.6, 1.6, 7.6], [-0.6, 1.2, 0.8]), S([-0.6, 1.55, 6.8], [-0.6, 1.2, 0.8])], [S([-3.4, 1.4, 6.6], [-0.4, 1.2, 1.0]), S([-3.0, 1.4, 6.0], [-0.4, 1.2, 1.0])]]);
+        hud.push(["pill", "4 PESSOAS ≈ 600 L/DIA", 400, 640, clamp((t - tFa) / 0.3), true]);
+        clock(t < tDo ? "DIA 1" : "DIA 2", 1, "#2F3A56");
+      }
+    }
+  } else if (seg.id === "cta") {
+    scene.background.setHex(0xF6C9A0); hemi.color.setHex(0xFFE6CC); sun.color.setHex(0xFFD6A8);
+    tank.position.set(TX, yT + 0.12, TZ); baseOk.visible = true; bricks.forEach(b => b.visible = false);
+    guy.position.set(0.4, yT, 1.0); guy.rotation.y = 0.3; plan.visible = true;
+    pose(P0, { rz: 0.4 + 2.2 * spring(lt - 0.3, 1.2, 0.5) + (lt > 1 ? 0.2 * Math.sin(t * 7) : 0), rx: -0.3, lx: -1.2 }); P0.mouth.scale.set(1, 2.5, 1);
+    cam(t, seg.start, seg.end, [[S([4.0, 4.4, 7.6], [1.4, 5.8, 0.2]), S([3.5, 4.4, 6.9], [1.4, 5.8, 0.2])], [S([-2.6, 4.4, 7.4], [1.4, 5.8, 0.0]), S([-2.1, 4.4, 6.8], [1.4, 5.8, 0.0])], [S([1.0, 4.2, 8.2], [1.2, 5.7, 0.0]), S([1.0, 4.3, 7.4], [1.2, 5.7, 0.0])]]);
+  }
+
+  setTank(tk);
+  drawDrops(t, dd); drawDust(t, dl); drawSparks(t, spk ?? 0, spk != null);
+  renderer.render(scene, camera);
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.drawImage(glCanvas, 0, 0, W, H);
+  { const gr = ctx.createLinearGradient(0, 0, 0, 900); gr.addColorStop(0, "rgba(0,0,0,.55)"); gr.addColorStop(0.7, "rgba(0,0,0,.25)"); gr.addColorStop(1, "rgba(0,0,0,0)"); ctx.fillStyle = gr; ctx.fillRect(0, 0, W, 900); }
+  handle(); serie(t);
+
+  if (seg.id === "hook") {
+    const tEnd = (ph("hook", 1) ?? seg.start + 3) + 0.1;
+    const a = 1 - prog(t, tEnd, tEnd + 0.3);
+    const s1 = spring(lt - 0.0, 1.6, 0.7), s2 = spring(lt - 0.18, 1.3, 0.5), s3 = spring(lt - 0.36, 1.6, 0.7);
+    if (a > 0) {
+      ctx.save(); ctx.textAlign = "center"; ctx.lineJoin = "round";
+      ctx.globalAlpha = a * clamp(s1 * 1.5); ctx.font = '800 64px "Inter"'; ctx.lineWidth = 12; ctx.strokeStyle = "#111"; ctx.strokeText("E se a caixa d'água de", W / 2, 360 + 30 * (1 - s1)); ctx.fillStyle = "#fff"; ctx.fillText("E se a caixa d'água de", W / 2, 360 + 30 * (1 - s1));
+      ctx.save(); ctx.globalAlpha = a * clamp(s2 * 1.5); ctx.translate(W / 2, 500); ctx.scale(0.75 + 0.25 * s2, 0.75 + 0.25 * s2);
+      ctx.font = '900 118px "Inter"'; ctx.lineWidth = 20; ctx.strokeText("1.000 LITROS", 0, 0); ctx.fillStyle = "#FFD21F"; ctx.fillText("1.000 LITROS", 0, 0); ctx.restore();
+      ctx.globalAlpha = a * clamp(s3 * 1.5); ctx.font = '800 64px "Inter"'; ctx.lineWidth = 12; ctx.strokeStyle = "#111"; ctx.strokeText("estourasse na sua laje?", W / 2, 620 + 30 * (1 - s3)); ctx.fillStyle = "#fff"; ctx.fillText("estourasse na sua laje?", W / 2, 620 + 30 * (1 - s3));
+      ctx.restore();
+    }
+  }
+  for (const p of post) {
+    if (p[0] === "tagW") { const q = project(p[2]); tag(p[1], q[0], q[1], p[3], "#FFFFFF", p[4]); }
+    if (p[0] === "tagS") tag(p[1], p[2], p[3], p[4], "#FFFFFF", p[5]);
+    if (p[0] === "chev") chevrons(t, p[1], p[2], p[3], p[4], p[5]);
+  }
+  for (const h of hud) {
+    if (h[0] === "counter") counter(h[1], h[2], h[3], h[4], h[5]);
+    if (h[0] === "pill") pill(h[1], h[2], h[3], h[4], h[5]);
+    if (h[0] === "stamp") stamp(h[1], h[2], h[3]);
+    if (h[0] === "card") card(h[1], h[2], h[3], h[4], h[5]);
+    if (h[0] === "bars") bars(h[2], h[3], h[4]);
+    if (h[0] === "ruler") ruler(h[1], h[2]);
+    if (h[0] === "gauge") gauge(h[1], h[2]);
+  }
+  if (seg.id === "cta") {
+    const a = clamp(spring(lt - 0.2, 1.4, 0.7) * 1.3), a2 = clamp(spring(lt - 0.45, 1.4, 0.7) * 1.3);
+    ctx.save(); ctx.globalAlpha = a;
+    ctx.textAlign = "center"; ctx.lineJoin = "round"; ctx.font = '900 58px "Inter"'; ctx.lineWidth = 14; ctx.strokeStyle = "#111";
+    ctx.strokeText("LAJE + PESO = ENGENHEIRO!", W / 2, 300); ctx.fillStyle = "#FF5A4E"; ctx.fillText("LAJE + PESO = ENGENHEIRO!", W / 2, 300);
+    ctx.fillStyle = "#FFD21F"; ctx.beginPath(); ctx.roundRect(110, 370, 860, 250, 28); ctx.fill();
+    ctx.fillStyle = "#111"; ctx.font = '900 66px "Inter"'; ctx.fillText("Qual a próxima", W / 2, 470); ctx.fillText("experiência?", W / 2, 555);
+    ctx.globalAlpha = a2; ctx.font = '900 58px "Inter"'; ctx.fillStyle = "#fff"; ctx.lineWidth = 14; ctx.strokeText("COMENTA ↓", W / 2, 700); ctx.fillText("COMENTA ↓", W / 2, 700);
+    ctx.font = '800 34px "Inter"'; const opts = ["100 PIMENTAS", "5 KG DE BRIGADEIRO", "CHUVA DE REFRI"]; const ow = opts.map(o => ctx.measureText(o).width + 44); let x = W / 2 - (ow.reduce((p, q) => p + q, 0) + 18 * 2) / 2;
+    opts.forEach((o, i) => { ctx.globalAlpha = clamp(spring(lt - 0.7 - i * 0.18, 1.6, 0.7) * 1.3); ctx.fillStyle = "rgba(255,255,255,.95)"; ctx.beginPath(); ctx.roundRect(x, 760, ow[i], 64, 32); ctx.fill(); ctx.fillStyle = "#222"; ctx.fillText(o, x + ow[i] / 2, 803); x += ow[i] + 18; });
+    ctx.globalAlpha = a; ctx.font = '700 28px "Inter"'; ctx.fillStyle = "rgba(255,255,255,.95)"; ctx.strokeStyle = "rgba(0,0,0,.6)"; ctx.lineWidth = 6;
+    ctx.strokeText("Ilustração. Mexer em estrutura só com projeto de engenheiro.", W / 2, 1830); ctx.fillText("Ilustração. Mexer em estrutura só com projeto de engenheiro.", W / 2, 1830);
+    ctx.restore();
+  }
+  captions(t);
+};
+window.DURATION = DURATION;
+Promise.all(['900 92px "Inter"', '800 34px "Inter"'].map(f => document.fonts.load(f))).then(() => { window.seek(0); window.READY = true; });
+</script>
+</body></html>

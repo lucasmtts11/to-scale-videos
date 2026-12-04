@@ -123,3 +123,7 @@ Conclusões:
 - Tema que mexe com o CORAÇÃO (cafeína, susto, esforço): eletrocardiograma fixo no HUD com o número de batimentos
   (80 → 155 → "fora do ritmo" → 72) é o contador do episódio, e o som de batida acelera junto (ep11). Limite diário
   vira imagem: 8 blocos de "400 mg" enchendo, com cartão da fonte (FDA).
+
+- Engenharia de CASA (ep13, caixa d'água): barras de comparação no HUD ("PROJETO DA LAJE ~150 kg/m²" x "CAIXA NO APOIO ~950 kg/m²")
+  mostram o tamanho do exagero melhor que um número solto; a linha do tempo também serve em engenharia (5 S → 1 MIN → ~10 MIN →
+  SEMANAS) e o medidor de litros da caixa vira o contador da virada (1.000 L esvaziando em 2 dias).
